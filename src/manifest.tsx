@@ -1,5 +1,6 @@
 import { type ComponentType, Suspense, lazy } from "react";
 import { rememberFacility } from "@/lib/facility";
+import { Network } from "lucide-react";
 // Static: an override renders inside the host tree with no Suspense boundary of its own.
 import AddFacilitySheetOverride from "@/components/abdm/add-facility-sheet-override";
 
@@ -44,6 +45,12 @@ const AbdmFacilitySetupPage = lazy(
 const AbdmHfrOnboardingWizard = lazy(
   () => import("@/components/abdm/hfr-onboarding-wizard"),
 );
+const AbdmDeveloperPage = lazy(
+  () => import("@/components/abdm/dev/developer-page"),
+);
+const AbdmAdminDashboard = lazy(
+  () => import("@/components/abdm/admin-dashboard"),
+);
 const AbdmAddFacilityWizard = lazy(
   () => import("@/components/abdm/add-facility-wizard"),
 );
@@ -83,6 +90,19 @@ const manifest = {
         <AbdmAddFacilityWizard />
       </Suspense>
     ),
+    // The developer explorer (care_abdm_be ABDM_DEVELOPER_MODE). `?facility=` scopes it to one
+    // facility: what a facility's ABDM manager sees; superusers may leave it off.
+    "/abdm/developer": () => (
+      <Suspense fallback={null}>
+        <AbdmDeveloperPage />
+      </Suspense>
+    ),
+    // Instance level, superuser: bridge, gateway session, every facility's registration.
+    "/admin/abdm": () => (
+      <Suspense fallback={null}>
+        <AbdmAdminDashboard />
+      </Suspense>
+    ),
   },
   // ADR-016: replace the host's "Add facility" sheet with the wizard entry. Needs the host build
   // variable REACT_MFE_REGISTERED_COMPONENTS to name AddFacilitySheet (care_fe
@@ -98,9 +118,13 @@ const manifest = {
   // ADR-017: "My HPR ID" is a section of the user profile page, not a route. The host builds a
   // `userNavItems` entry into `/facility/:facilityId/users/:username/<url>` with no fallback
   // (care_fe nav-user.tsx:123-131), so outside a facility that link went to `/facility/undefined/`.
-  // The ABDM admin dashboard (bridge, callbacks, facility overview) needs instance-level
-  // endpoints care_abdm_be does not serve yet, so it is left out of the admin nav until it does.
-  adminNavItems: [] as { name: string; url: string; icon: React.ReactNode }[],
+  adminNavItems: [
+    {
+      name: "ABDM",
+      url: "/admin/abdm",
+      icon: <Network />,
+    },
+  ],
   // Host slot `encounterTabs` (EncounterShow.tsx:80,192-200). The host owns the tab label
   // `ENCOUNTER_TAB__abdm` ("ABDM Records") and the route `.../encounter/:encounterId/abdm`.
   encounterTabs: {

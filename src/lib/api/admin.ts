@@ -1,67 +1,47 @@
-import { HttpMethod, apiRoutes } from "@/lib/request";
+import { BE } from "@/lib/api/be";
 import type {
   AbdmAdminOverview,
   AbdmBridgeState,
   AbdmCallbackDetail,
   AbdmCallbackSummary,
-  AbdmProfileShare,
+  FacilityBridgeActionResponse,
 } from "@/lib/careApi";
+import { HttpMethod, apiRoutes } from "@/lib/request";
 
-// TODO(care_abdm_be): still the upstream care-abdm routes; rewire to /api/care_abdm_be/.
+/**
+ * The ABDM admin dashboard (superuser): `/api/care_abdm_be/admin/` (care_abdm_be branch
+ * abdm-dev-explorer). The backend answers the upstream dashboard's shapes; only paths change.
+ */
+const ADMIN = `${BE}/admin`;
+
 export const adminRoutes = apiRoutes({
-  gatewayStatus: {
-    path: "/api/abdm/gateway/status",
-    method: HttpMethod.GET,
-    TResponse: {} as {
-      ok: boolean;
-      token_prefix?: string;
-      status_code?: number;
-      request_id?: string;
-    },
-  },
-  // --- instance bridge (1 per clientId) and facility setup ---
   bridge: {
-    path: "/api/abdm/bridge",
+    path: `${ADMIN}/bridge/`,
     method: HttpMethod.GET,
     TResponse: {} as AbdmBridgeState,
   },
   bridgeRegisterUrl: {
-    path: "/api/abdm/bridge/register-url",
+    path: `${ADMIN}/bridge/register_url/`,
     method: HttpMethod.POST,
     TRequest: {} as Record<string, never>,
     TResponse: {} as AbdmBridgeState,
   },
   adminOverview: {
-    path: "/api/abdm/admin/overview",
+    path: `${ADMIN}/overview/`,
     method: HttpMethod.GET,
     TResponse: {} as AbdmAdminOverview,
   },
-  // --- M1 Scan and Share: front desk inbox ---
-  profileShares: {
-    path: "/api/abdm/facilities/{facilityId}/abdm/profile-shares",
-    method: HttpMethod.GET,
-    TResponse: {} as { results: AbdmProfileShare[] },
-  },
-  profileShare: {
-    path: "/api/abdm/facilities/{facilityId}/abdm/profile-shares/{shareId}",
-    method: HttpMethod.GET,
-    TResponse: {} as AbdmProfileShare,
-  },
-  dismissProfileShare: {
-    path: "/api/abdm/facilities/{facilityId}/abdm/profile-shares/{shareId}/dismiss",
-    method: HttpMethod.POST,
-    TRequest: {} as Record<string, never>,
-    TResponse: {} as AbdmProfileShare,
-  },
-  // --- M2 step 2: callback probe ---
   callbacks: {
-    path: "/api/abdm/callbacks",
+    path: `${ADMIN}/callbacks/`,
     method: HttpMethod.GET,
     TResponse: {} as { results: AbdmCallbackSummary[] },
   },
   callback: {
-    path: "/api/abdm/callbacks/{callbackId}",
+    path: `${ADMIN}/callbacks/{callbackId}/`,
     method: HttpMethod.GET,
     TResponse: {} as AbdmCallbackDetail,
   },
 });
+
+/** Kept for type users of the upstream bridge action shape. */
+export type { FacilityBridgeActionResponse };

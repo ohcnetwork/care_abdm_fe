@@ -4,6 +4,7 @@ import careApi, {
   type AbdmDevState,
   type AbdmDevStatus,
 } from "@/lib/careApi";
+import { activeFacility } from "@/lib/facility";
 import { HttpError, query } from "@/lib/request";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
@@ -254,5 +255,9 @@ export function devPath(
   const params = new URLSearchParams();
   params.set("tab", tab);
   for (const [k, v] of Object.entries(filters)) if (v) params.set(k, v);
+  // care_abdm_be scopes a facility manager's explorer to their facility: carry the facility
+  // the screen was opened in (a superuser simply sees it as a filter they can clear).
+  const facility = activeFacility();
+  if (!params.has("facility") && facility) params.set("facility", facility);
   return `${DEV_ROUTE}?${params.toString()}`;
 }
