@@ -1,4 +1,5 @@
-import { Suspense, lazy } from "react";
+import { type ComponentType, Suspense, lazy } from "react";
+import { rememberFacility } from "@/lib/facility";
 import { Network } from "lucide-react";
 // Static: an override renders inside the host tree with no Suspense boundary of its own.
 import AddFacilitySheetOverride from "@/components/abdm/add-facility-sheet-override";
@@ -13,6 +14,31 @@ import AddFacilitySheetOverride from "@/components/abdm/add-facility-sheet-overr
 //   EncounterActions                        summary-panel-actions.tab.tsx:95
 //   EncounterOverviewTop                    pages/Encounters/tabs/overview.tsx:56
 //   UserProfileSections                     Users/UserSummary.tsx:203
+/**
+ * care_abdm_be scopes every call to a facility. A slot learns it from the `facilityId` prop the
+ * host passes (or the facility object some slots get); the API adapter falls back to it when
+ * the URL has no `/facility/<id>/` segment (organization pages, admin).
+ */
+function slot<P extends object>(
+  load: () => Promise<{ default: ComponentType<P> }>,
+) {
+  return lazy(async () => {
+    const { default: Inner } = await load();
+    const Wrapped = (props: P) => {
+      const p = props as {
+        facilityId?: string;
+        facility?: { id?: string };
+        encounter?: { facility?: { id?: string } };
+      };
+      rememberFacility(
+        p.facilityId ?? p.facility?.id ?? p.encounter?.facility?.id,
+      );
+      return <Inner {...props} />;
+    };
+    return { default: Wrapped };
+  });
+}
+
 const AbdmFacilitySetupPage = lazy(
   () => import("@/components/abdm/facility-setup-page"),
 );
@@ -103,27 +129,27 @@ const manifest = {
   // Host slot `encounterTabs` (EncounterShow.tsx:80,192-200). The host owns the tab label
   // `ENCOUNTER_TAB__abdm` ("ABDM Records") and the route `.../encounter/:encounterId/abdm`.
   encounterTabs: {
-    abdm: lazy(() => import("@/components/abdm/encounter-tab")),
+    abdm: slot(() => import("@/components/abdm/encounter-tab")),
   },
   components: {
-    FacilityHomeActions: lazy(
+    FacilityHomeActions: slot(
       () => import("@/components/abdm/facility-home-actions"),
     ),
-    PatientRegistrationForm: lazy(
+    PatientRegistrationForm: slot(
       () => import("@/components/abdm/patient-registration-form"),
     ),
-    PatientDetailsTabDemographyGeneralInfo: lazy(
+    PatientDetailsTabDemographyGeneralInfo: slot(
       () => import("@/components/abdm/patient-abha-panel"),
     ),
-    PatientSearchActions: lazy(
+    PatientSearchActions: slot(
       () => import("@/components/abdm/patient-search-actions"),
     ),
-    EncounterActions: lazy(() => import("@/components/abdm/encounter-actions")),
-    EncounterOverviewTop: lazy(
+    EncounterActions: slot(() => import("@/components/abdm/encounter-actions")),
+    EncounterOverviewTop: slot(
       () => import("@/components/abdm/encounter-overview-top"),
     ),
     // ADR-017: the HPR section of the user profile summary (UserSummary.tsx:203-207).
-    UserProfileSections: lazy(
+    UserProfileSections: slot(
       () => import("@/components/abdm/user-profile-hpr-section"),
     ),
   },

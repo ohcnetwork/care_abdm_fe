@@ -18,12 +18,27 @@ export enum HttpMethod {
   DELETE = "DELETE",
 }
 
+/**
+ * One concrete HTTP call. A route's `prepare` rewrites the call the UI makes (the upstream
+ * care-abdm shape) into the call care_abdm_be serves; `transform` maps the answer back.
+ */
+export type PreparedCall = {
+  path: string;
+  method: HttpMethod;
+  pathParams: Record<string, string>;
+  query: QueryParams;
+  body: unknown;
+};
+
 interface ApiRoute<TRequest, TResponse> {
   baseUrl?: string;
   method?: HttpMethod;
   path: string;
   TRequest?: TRequest;
   TResponse: TResponse;
+  prepare?: (call: PreparedCall) => PreparedCall | Promise<PreparedCall>;
+
+  transform?: (data: any, call: PreparedCall) => TResponse | Promise<TResponse>;
 }
 
 export const apiRoutes = <
@@ -149,25 +164,76 @@ export async function getResponseBody<TData>(res: Response): Promise<TData> {
   }
 }
 
+/**
+ * care_abdm_be answers failures as `{errors: [{type, code, msg, request_id}]}` (CARE's EMR shape).
+ * The screens read the upstream refusal fields (`abdm_code`, `message`, `errors` as a string,
+ * `code`, `requestId`, `details`), so both are put on the cause.
+ */
+export function normalizeErrorBody(data: unknown): Record<string, unknown> {
+  if (!data || typeof data !== "object") {
+    return { errors: typeof data === "string" && data ? data : undefined };
+  }
+  const body = data as Record<string, unknown>;
+  const list = Array.isArray(body.errors) ? body.errors : null;
+  if (!list) {
+    const detail = typeof body.detail === "string" ? body.detail : undefined;
+    return detail ? { ...body, errors: detail, message: detail } : body;
+  }
+  const first = (list[0] ?? {}) as Record<string, unknown>;
+  const lines = list
+    .map((e) => {
+      const err = e as Record<string, unknown>;
+      const loc = Array.isArray(err.loc) ? err.loc.join(".") : "";
+      const msg = String(err.msg ?? err.message ?? "");
+      return loc && err.type !== "abdm_error" ? `${loc}: ${msg}` : msg;
+    })
+    .filter(Boolean);
+  const code = typeof first.code === "string" ? first.code : undefined;
+  const requestId =
+    typeof first.request_id === "string" ? first.request_id : undefined;
+  return {
+    ...body,
+    errors: lines[0] ?? "Request failed",
+    message: lines[0],
+    details: lines.length > 1 ? lines : undefined,
+    abdm_code: first.type === "abdm_error" ? code : undefined,
+    code,
+    request_id: requestId,
+    requestId,
+    raw_errors: list,
+  };
+}
+
 async function request<Route extends ApiRoute<unknown, unknown>>(
-  { path, method }: Route,
+  route: Route,
   options?: ApiCallOptions<Route>,
 ): Promise<Route["TResponse"]> {
+  let call: PreparedCall = {
+    path: route.path,
+    method: route.method ?? HttpMethod.GET,
+    pathParams: { ...((options?.pathParams ?? {}) as Record<string, string>) },
+    query: { ...(options?.queryParams ?? {}) },
+    body: options?.body,
+  };
+  if (route.prepare) {
+    call = await route.prepare(call);
+  }
+
   const url = getUrl(
-    path,
-    options?.queryParams,
-    options?.pathParams,
-    options?.baseUrl,
+    call.path,
+    Object.keys(call.query).length ? call.query : undefined,
+    call.pathParams,
+    options?.baseUrl ?? route.baseUrl,
   );
 
   const fetchOptions: RequestInit = {
-    method,
+    method: call.method,
     headers: getHeaders(options?.headers),
     signal: options?.signal,
   };
 
-  if (options?.body) {
-    fetchOptions.body = JSON.stringify(options.body);
+  if (call.body !== undefined && call.method !== HttpMethod.GET) {
+    fetchOptions.body = JSON.stringify(call.body);
   }
 
   let res: Response;
@@ -190,11 +256,11 @@ async function request<Route extends ApiRoute<unknown, unknown>>(
       message: "Request Failed",
       status: res.status,
       silent: isSilent,
-      cause: data as unknown as Record<string, unknown>,
+      cause: normalizeErrorBody(data),
     });
   }
 
-  return data;
+  return route.transform ? await route.transform(data, call) : data;
 }
 
 const query = <Route extends ApiRoute<unknown, unknown>>(

@@ -320,8 +320,8 @@ export default function AbhaWizard({
       const id = res.txnId ?? txnId;
       setTxnId(id);
       setOtp("");
-      const abhaMobile = res.ABHAProfile?.mobile;
-      if (abhaMobile && abhaMobile !== mobile) {
+      // care_abdm_be says whether the communication mobile still needs its own OTP.
+      if (res.mobileVerificationRequired) {
         requestMobileOtp.mutate({ txn_id: id, mobile });
       } else {
         suggestions.mutate({ txn_id: id });
@@ -382,7 +382,8 @@ export default function AbhaWizard({
     onMutate: () => clearError(),
     onSuccess: (res) => {
       const r: AbhaWizardResult = {
-        txnId,
+        // The account id from here on: what linking and the patient form take.
+        txnId: res.txnId ?? txnId,
         abhaNumber: res.healthIdNumber ?? profile?.ABHAProfile?.ABHANumber,
         abhaAddress: res.preferredAbhaAddress ?? address,
         profile: profile?.ABHAProfile,

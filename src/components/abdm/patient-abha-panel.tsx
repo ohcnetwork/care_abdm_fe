@@ -24,11 +24,9 @@ import {
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useTranslation } from "@/hooks/use-translation";
-import careApi, {
-  type PatientAbhaStatus,
-  patientAbhaCardUrl,
-} from "@/lib/careApi";
+import careApi, { type PatientAbhaStatus, abhaFileUrl } from "@/lib/careApi";
 import { getHeaders, mutate, query } from "@/lib/request";
+import { getPendingLink, setPendingLink } from "@/lib/pending-link";
 import { cn } from "@/lib/utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, CreditCard, IdCard, Link2, ShieldCheck } from "lucide-react";
@@ -75,7 +73,10 @@ function useAuthedImage(url: string | null) {
       .then(async (res) => {
         if (!res.ok) {
           const body = await res.json().catch(() => ({}));
-          throw new Error(body.message ?? body.errors ?? `HTTP ${res.status}`);
+          const first = Array.isArray(body.errors) ? body.errors[0] : undefined;
+          throw new Error(
+            first?.msg ?? body.message ?? body.errors ?? `HTTP ${res.status}`,
+          );
         }
         const blob = await res.blob();
         objectUrl = URL.createObjectURL(blob);
@@ -93,16 +94,16 @@ function useAuthedImage(url: string | null) {
 }
 
 function AbhaCardDialog({
-  patientId,
+  abhaId,
   open,
   onOpenChange,
 }: {
-  patientId: string;
+  abhaId?: string;
   open: boolean;
   onOpenChange: (o: boolean) => void;
 }) {
   const { t } = useTranslation();
-  const url = open ? patientAbhaCardUrl(patientId) : null;
+  const url = open && abhaId ? abhaFileUrl(abhaId, "card") : null;
   const { src, error } = useAuthedImage(url);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -214,6 +215,21 @@ export function AbhaPanel({
 
   const s: PatientAbhaStatus | undefined = status.data;
   const linked = Boolean(s?.linked);
+  // The ABHA this desk proved while registering the patient (patient-registration-form.tsx).
+  const [pending, setPending] = useState(getPendingLink);
+  const offerPending =
+    canWrite && !!pending && status.isSuccess && !linked && !status.data?.id;
+  const linkPending = () =>
+    pending &&
+    link.mutate(
+      { txn_id: pending.abhaId },
+      {
+        onSuccess: () => {
+          setPendingLink(null);
+          setPending(null);
+        },
+      },
+    );
 
   /*
    * A linked ABHA is an identity, so the panel takes the inverted hero face (ADR-017 decision 7),
@@ -321,6 +337,47 @@ export function AbhaPanel({
                 </div>
               )}
             </div>
+          ) : offerPending ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50/60 p-3 dark:border-emerald-900 dark:bg-emerald-950/40">
+              <div className="min-w-0 text-sm">
+                <div className="font-semibold">
+                  {t("abdm_pending_link_title")}
+                </div>
+                <div className="font-mono tracking-wider">
+                  {formatAbhaNumber(pending.abhaNumber)}
+                  {pending.abhaAddress && (
+                    <span className="text-muted-foreground">
+                      {" "}
+                      · {pending.abhaAddress}
+                    </span>
+                  )}
+                </div>
+                <div className="text-muted-foreground text-xs">
+                  {t("abdm_pending_link_hint", { name: pending.name ?? "" })}
+                </div>
+              </div>
+              <div className="flex items-center gap-1">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => {
+                    setPendingLink(null);
+                    setPending(null);
+                  }}
+                >
+                  {t("abdm_dismiss")}
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  disabled={link.isPending}
+                  onClick={linkPending}
+                >
+                  <Link2 /> {t("abdm_link_this_abha")}
+                </Button>
+              </div>
+            </div>
           ) : (
             <p className="text-muted-foreground text-sm">
               {t("abdm_not_linked_hint")}
@@ -349,7 +406,7 @@ export function AbhaPanel({
       />
       {card && (
         <AbhaCardDialog
-          patientId={patientId}
+          abhaId={s?.id}
           open
           onOpenChange={(o) => !o && setCard(false)}
         />

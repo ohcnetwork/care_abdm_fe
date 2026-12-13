@@ -1,7 +1,13 @@
-import { HttpMethod, apiRoutes } from "@/lib/request";
+import { registryRoutes } from "@/lib/api/registry";
+import { adminRoutes } from "@/lib/api/admin";
+import { hipRoutes } from "@/lib/api/hip";
+import { hiuRoutes } from "@/lib/api/hiu";
+import { identityRoutes } from "@/lib/api/identity";
+import { devRoutes } from "@/lib/api/dev";
 
-// Routes served by the backend plug (care-abdm-sbx/backend/src/abdm/urls.py),
-// mounted by Care at /api/abdm/ (care/config/urls.py:111-112).
+// The route table the screens use. Each area module maps the screens' calls onto
+// care_abdm_be (mounted by CARE at /api/care_abdm_be/); the types below are the shapes
+// the screens consume, which the modules' `transform`s produce.
 
 /** Shape of a relayed ABDM failure (HTTP 502 from abdm/abha/views.py). */
 export type AbdmRelayError = {
@@ -233,20 +239,10 @@ export type AbdmRefusal = {
 // --- Developer explorer (ADR-018) ---
 
 export type AbdmDevState =
-  | "sent"
-  | "accepted_waiting"
-  | "answered"
-  | "refused"
-  | "no_answer";
+  "sent" | "accepted_waiting" | "answered" | "refused" | "no_answer";
 export type AbdmDevKind = "call" | "ack" | "push" | "sync";
 export type AbdmDevModule =
-  | "gateway"
-  | "m1"
-  | "m2"
-  | "m3"
-  | "m4"
-  | "probe"
-  | "other";
+  "gateway" | "m1" | "m2" | "m3" | "m4" | "probe" | "other";
 
 export type AbdmDevStatus = {
   enabled: boolean;
@@ -881,6 +877,8 @@ export type AbhaProfile = {
  */
 export type EnrolByAadhaarResponse = {
   txnId?: string;
+  /** care_abdm_be: the mobile given differs from the Aadhaar one and needs its own OTP. */
+  mobileVerificationRequired?: boolean;
   message?: string;
   isNew?: boolean;
   ABHAProfile?: AbhaProfile;
@@ -908,6 +906,10 @@ export type AbhaSource =
   | "login_aadhaar";
 
 export type PatientAbhaStatus = {
+  /** care_abdm_be AbhaNumber id; absent when the patient has none. */
+  id?: string;
+  /** Every ABHA address the account is known to have, the preferred one first. */
+  abha_addresses?: string[];
   linked: boolean;
   abha_number: string | null;
   abha_address: string | null;
@@ -1012,437 +1014,15 @@ export type AbhaTransactionSummary = {
   existingPatient: ExistingPatient | null;
 };
 
-const routes = apiRoutes({
-  /**
-   * Host route, not a plug route. The setup page gets only `facilityId` from
-   * the URL, so it reads the facility name from Care to show a page header.
-   * Source: care_fe/src/types/facility/facilityApi.ts:34-38.
-   */
-  hostFacility: {
-    path: "/api/v1/facility/{facilityId}/",
-    method: HttpMethod.GET,
-    TResponse: {} as { id: string; name?: string },
-  },
-  gatewayStatus: {
-    path: "/api/abdm/gateway/status",
-    method: HttpMethod.GET,
-    TResponse: {} as {
-      ok: boolean;
-      token_prefix?: string;
-      status_code?: number;
-      request_id?: string;
-    },
-  },
-  // --- instance bridge (1 per clientId) and facility setup ---
-  bridge: {
-    path: "/api/abdm/bridge",
-    method: HttpMethod.GET,
-    TResponse: {} as AbdmBridgeState,
-  },
-  bridgeRegisterUrl: {
-    path: "/api/abdm/bridge/register-url",
-    method: HttpMethod.POST,
-    TRequest: {} as Record<string, never>,
-    TResponse: {} as AbdmBridgeState,
-  },
-  adminOverview: {
-    path: "/api/abdm/admin/overview",
-    method: HttpMethod.GET,
-    TResponse: {} as AbdmAdminOverview,
-  },
-  facilityAbdm: {
-    path: "/api/abdm/facilities/{facilityId}/abdm",
-    method: HttpMethod.GET,
-    TResponse: {} as AbdmFacilityConfig,
-  },
-  updateFacilityAbdm: {
-    path: "/api/abdm/facilities/{facilityId}/abdm",
-    method: HttpMethod.PUT,
-    TRequest: {} as AbdmFacilityConfigUpdate,
-    TResponse: {} as AbdmFacilityConfig,
-  },
-  registerHrpService: {
-    path: "/api/abdm/facilities/{facilityId}/abdm/hrp-services",
-    method: HttpMethod.POST,
-    TRequest: {} as Record<string, never>,
-    TResponse: {} as FacilityBridgeActionResponse,
-  },
-  // --- M1 Scan and Share: front desk inbox ---
-  profileShares: {
-    path: "/api/abdm/facilities/{facilityId}/abdm/profile-shares",
-    method: HttpMethod.GET,
-    TResponse: {} as { results: AbdmProfileShare[] },
-  },
-  profileShare: {
-    path: "/api/abdm/facilities/{facilityId}/abdm/profile-shares/{shareId}",
-    method: HttpMethod.GET,
-    TResponse: {} as AbdmProfileShare,
-  },
-  dismissProfileShare: {
-    path: "/api/abdm/facilities/{facilityId}/abdm/profile-shares/{shareId}/dismiss",
-    method: HttpMethod.POST,
-    TRequest: {} as Record<string, never>,
-    TResponse: {} as AbdmProfileShare,
-  },
-  // --- M2 step 2: callback probe ---
-  callbacks: {
-    path: "/api/abdm/callbacks",
-    method: HttpMethod.GET,
-    TResponse: {} as { results: AbdmCallbackSummary[] },
-  },
-  callback: {
-    path: "/api/abdm/callbacks/{callbackId}",
-    method: HttpMethod.GET,
-    TResponse: {} as AbdmCallbackDetail,
-  },
-  // --- M2: encounter care context, SMS deep link, consents ---
-  encounterCareContext: {
-    path: "/api/abdm/encounters/{encounterId}/care-context",
-    method: HttpMethod.GET,
-    TResponse: {} as AbdmCareContextState,
-  },
-  encounterCareContextLink: {
-    path: "/api/abdm/encounters/{encounterId}/care-context/link",
-    method: HttpMethod.POST,
-    TRequest: {} as { items?: string[]; all?: boolean },
-    TResponse: {} as AbdmCareContextState,
-  },
-  shareItemAction: {
-    path: "/api/abdm/encounters/{encounterId}/share-items/{itemId}/{action}",
-    method: HttpMethod.POST,
-    TRequest: {} as Record<string, never>,
-    TResponse: {} as AbdmCareContextState,
-  },
-  patientSmsLink: {
-    path: "/api/abdm/patients/{patientId}/abha/sms-link",
-    method: HttpMethod.POST,
-    TRequest: {} as { facility_id: string },
-    TResponse: {} as AbdmOutboundSummary,
-  },
-  patientConsents: {
-    path: "/api/abdm/patients/{patientId}/abha/consents",
-    method: HttpMethod.GET,
-    TResponse: {} as {
-      consents: AbdmConsentSummary[];
-      dataRequests: AbdmDataRequestSummary[];
-    },
-  },
-  // --- M3 (HIU): consent requests, fetched records, provider search ---
-  consentRequests: {
-    path: "/api/abdm/patients/{patientId}/abha/consent-requests",
-    method: HttpMethod.GET,
-    TResponse: {} as AbdmHiuState,
-  },
-  createConsentRequest: {
-    path: "/api/abdm/patients/{patientId}/abha/consent-requests",
-    method: HttpMethod.POST,
-    TRequest: {} as AbdmConsentRequestCreate,
-    TResponse: {} as AbdmHiuState,
-  },
-  consentRequestAction: {
-    path: "/api/abdm/patients/{patientId}/abha/consent-requests/{requestId}/{action}",
-    method: HttpMethod.POST,
-    TRequest: {} as Record<string, never>,
-    TResponse: {} as AbdmHiuState,
-  },
-  fetchedRecord: {
-    path: "/api/abdm/patients/{patientId}/abha/records/{recordId}",
-    method: HttpMethod.GET,
-    TResponse: {} as AbdmFetchedRecordDetail,
-  },
-  providers: {
-    path: "/api/abdm/providers",
-    method: HttpMethod.GET,
-    TResponse: {} as { results: AbdmProvider[] },
-  },
-  // --- M4 facility side: HFR lookup, search, link, onboarding, facility OTP ---
-  hfrLookup: {
-    path: "/api/abdm/facilities/{facilityId}/abdm/hfr/lookup",
-    method: HttpMethod.GET,
-    TResponse: {} as AbdmHfrFacility,
-  },
-  hfrSearch: {
-    path: "/api/abdm/facilities/{facilityId}/abdm/hfr/search",
-    method: HttpMethod.GET,
-    TResponse: {} as AbdmHfrSearchResult,
-  },
-  hfrLink: {
-    path: "/api/abdm/facilities/{facilityId}/abdm/hfr/link",
-    method: HttpMethod.POST,
-    TRequest: {} as { facility_id: string },
-    TResponse: {} as { config: AbdmFacilityConfig; registry: AbdmHfrFacility },
-  },
-  hfrOnboarding: {
-    path: "/api/abdm/facilities/{facilityId}/abdm/hfr/onboarding",
-    method: HttpMethod.GET,
-    TResponse: {} as AbdmHfrState,
-  },
-  // --- "Add a facility" (ADR-016) ---
-  facilityFormOptions: {
-    path: "/api/abdm/care/facility-form-options",
-    method: HttpMethod.GET,
-    TResponse: {} as AbdmFacilityFormOptions,
-  },
-  createFacility: {
-    path: "/api/abdm/facilities",
-    method: HttpMethod.POST,
-    TRequest: {} as AbdmCreateFacilityRequest,
-    TResponse: {} as AbdmCreateFacilityResponse,
-  },
-  hfrSearchForCreate: {
-    path: "/api/abdm/hfr/search",
-    method: HttpMethod.GET,
-    TResponse: {} as AbdmHfrSearchResult,
-  },
-  hfrPrefill: {
-    path: "/api/abdm/hfr/prefill",
-    method: HttpMethod.GET,
-    TResponse: {} as AbdmFacilityPrefill,
-  },
-  /** Care's public government organization list (care/emr/api/viewsets/organization.py). */
-  govtOrganizations: {
-    path: "/api/v1/govt/organization/",
-    method: HttpMethod.GET,
-    TResponse: {} as { results: CareGovtOrganization[]; count: number },
-  },
-  govtOrganization: {
-    path: "/api/v1/govt/organization/{organizationId}/",
-    method: HttpMethod.GET,
-    TResponse: {} as CareGovtOrganization,
-  },
-  hfrOnboardingStep: {
-    path: "/api/abdm/facilities/{facilityId}/abdm/hfr/onboarding",
-    method: HttpMethod.POST,
-    TRequest: {} as { step: AbdmHfrStep; payload: Record<string, unknown> },
-    TResponse: {} as AbdmHfrState,
-  },
-  hfrOtp: {
-    path: "/api/abdm/facilities/{facilityId}/abdm/hfr/otp",
-    method: HttpMethod.POST,
-    TRequest: {} as {
-      action: "send" | "validate";
-      facility_id: string;
-      transaction_id?: string;
-      otp?: string;
-      source?: string;
-      source_id?: string;
-    },
-    TResponse: {} as {
-      transactionId?: string;
-      message: string;
-      status: string;
-    },
-  },
-  // --- M4 user side: the caller's own HPR ID ---
-  hprState: {
-    path: "/api/abdm/users/me/abdm/hpr",
-    method: HttpMethod.GET,
-    TResponse: {} as AbdmHprState,
-  },
-  hprVerifyId: {
-    path: "/api/abdm/users/me/abdm/hpr/verify-id",
-    method: HttpMethod.GET,
-    TResponse: {} as AbdmHprPublicRecord,
-  },
-  hprLogin: {
-    path: "/api/abdm/users/me/abdm/hpr/login",
-    method: HttpMethod.POST,
-    TRequest: {} as {
-      method: "password" | "aadhaar_otp";
-      hpr_id: string;
-      password?: string;
-    },
-    TResponse: {} as AbdmHprState,
-  },
-  hprLoginVerify: {
-    path: "/api/abdm/users/me/abdm/hpr/login/verify",
-    method: HttpMethod.POST,
-    TRequest: {} as { login_id: string; otp: string },
-    TResponse: {} as AbdmHprState,
-  },
-  hprSessionAction: {
-    path: "/api/abdm/users/me/abdm/hpr/session/{action}",
-    method: HttpMethod.POST,
-    TRequest: {} as Record<string, never>,
-    TResponse: {} as AbdmHprState,
-  },
-  hpidCreate: {
-    path: "/api/abdm/users/me/abdm/hpr/create/{action}",
-    method: HttpMethod.POST,
-    TRequest: {} as Partial<AbdmHpidFinishBody> & {
-      mobile?: string;
-      otp?: string;
-    },
-    TResponse: {} as AbdmHprState,
-  },
-  hprRegister: {
-    path: "/api/abdm/users/me/abdm/hpr/register",
-    method: HttpMethod.POST,
-    TRequest: {} as { practitioner: Record<string, unknown> },
-    TResponse: {} as AbdmHprState,
-  },
-  hprRegisterUpdate: {
-    path: "/api/abdm/users/me/abdm/hpr/register/update",
-    method: HttpMethod.POST,
-    TRequest: {} as { practitioner: Record<string, unknown> },
-    TResponse: {} as AbdmHprState,
-  },
-  hprDocuments: {
-    path: "/api/abdm/users/me/abdm/hpr/documents",
-    method: HttpMethod.GET,
-    TResponse: {} as { slots: AbdmDocumentSlot[] },
-  },
-  hprUploadDocuments: {
-    path: "/api/abdm/users/me/abdm/hpr/documents",
-    method: HttpMethod.POST,
-    TRequest: {} as {
-      documents: {
-        document_id: number;
-        document_type: string;
-        fileType: string;
-        data: string;
-      }[];
-    },
-    TResponse: {} as Record<string, { status: string; msg: string } | null>,
-  },
-  hprProfessionalInfo: {
-    path: "/api/abdm/users/me/abdm/hpr/professional-info",
-    method: HttpMethod.GET,
-    TResponse: {} as Record<string, unknown>,
-  },
-  nhprMasters: {
-    path: "/api/abdm/nhpr/masters/{kind}",
-    method: HttpMethod.GET,
-    TResponse: {} as { results: AbdmMasterRow[] },
-  },
-  // --- M1 Journey 1: ABHA creation by Aadhaar OTP ---
-  requestAadhaarOtp: {
-    path: "/api/abdm/abha/enrol/aadhaar/request-otp",
-    method: HttpMethod.POST,
-    TRequest: {} as { aadhaar_number: string; consent: boolean },
-    TResponse: {} as { txnId: string; message: string },
-  },
-  enrolByAadhaar: {
-    path: "/api/abdm/abha/enrol/aadhaar/verify",
-    method: HttpMethod.POST,
-    TRequest: {} as { txn_id: string; otp: string; mobile: string },
-    TResponse: {} as EnrolByAadhaarResponse,
-  },
-  requestMobileOtp: {
-    path: "/api/abdm/abha/enrol/mobile/request-otp",
-    method: HttpMethod.POST,
-    TRequest: {} as { txn_id: string; mobile: string },
-    TResponse: {} as { txnId: string; message: string },
-  },
-  verifyMobileOtp: {
-    path: "/api/abdm/abha/enrol/mobile/verify",
-    method: HttpMethod.POST,
-    TRequest: {} as { txn_id: string; otp: string },
-    TResponse: {} as {
-      txnId: string;
-      authResult: string;
-      message: string;
-      accounts?: unknown[];
-    },
-  },
-  addressSuggestions: {
-    path: "/api/abdm/abha/enrol/address/suggestions",
-    method: HttpMethod.POST,
-    TRequest: {} as { txn_id: string },
-    TResponse: {} as { txnId: string; abhaAddressList: string[] },
-  },
-  claimAbhaAddress: {
-    path: "/api/abdm/abha/enrol/address/claim",
-    method: HttpMethod.POST,
-    TRequest: {} as { txn_id: string; abha_address: string },
-    TResponse: {} as { healthIdNumber: string; preferredAbhaAddress?: string },
-  },
-  // --- M1: login to an existing ABHA (mobile / ABHA number / ABHA address / Aadhaar) ---
-  loginRequestOtp: {
-    path: "/api/abdm/abha/login/request-otp",
-    method: HttpMethod.POST,
-    TRequest: {} as LoginOtpRequest,
-    TResponse: {} as { txnId: string; message: string },
-  },
-  loginVerifyOtp: {
-    path: "/api/abdm/abha/login/verify",
-    method: HttpMethod.POST,
-    TRequest: {} as { txn_id: string; otp: string },
-    TResponse: {} as LoginVerifyResponse,
-  },
-  loginSelectAccount: {
-    path: "/api/abdm/abha/login/select-account",
-    method: HttpMethod.POST,
-    TRequest: {} as { txn_id: string; abha_number: string },
-    TResponse: {} as LoginCompleted,
-  },
-  transaction: {
-    path: "/api/abdm/abha/transactions/{txnId}",
-    method: HttpMethod.GET,
-    TResponse: {} as AbhaTransactionSummary,
-  },
-  // --- Developer explorer (ADR-018): read-only; ABDM_DEVELOPER_MODE=true and a Care login ---
-  devStatus: {
-    path: "/api/abdm/dev/status",
-    method: HttpMethod.GET,
-    TResponse: {} as AbdmDevStatus,
-  },
-  devExchanges: {
-    path: "/api/abdm/dev/exchanges",
-    method: HttpMethod.GET,
-    TResponse: {} as AbdmDevExchangeList,
-  },
-  devExchange: {
-    path: "/api/abdm/dev/exchanges/{requestId}",
-    method: HttpMethod.GET,
-    TResponse: {} as AbdmDevExchangeDetail,
-  },
-  devInbound: {
-    path: "/api/abdm/dev/inbound",
-    method: HttpMethod.GET,
-    TResponse: {} as AbdmDevInboundList,
-  },
-  devCallback: {
-    path: "/api/abdm/dev/callbacks/{callbackId}",
-    method: HttpMethod.GET,
-    TResponse: {} as AbdmDevCallback,
-  },
-  devTables: {
-    path: "/api/abdm/dev/tables",
-    method: HttpMethod.GET,
-    TResponse: {} as { tables: AbdmDevTable[] },
-  },
-  devTableRows: {
-    path: "/api/abdm/dev/tables/{name}",
-    method: HttpMethod.GET,
-    TResponse: {} as AbdmDevTableRows,
-  },
-  devTableRow: {
-    path: "/api/abdm/dev/tables/{name}/{rowId}",
-    method: HttpMethod.GET,
-    TResponse: {} as AbdmDevTableRow,
-  },
-  devReadiness: {
-    path: "/api/abdm/dev/readiness",
-    method: HttpMethod.GET,
-    TResponse: {} as AbdmDevReadiness,
-  },
-  // --- Patient-scoped ---
-  patientAbha: {
-    path: "/api/abdm/patients/{patientId}/abha",
-    method: HttpMethod.GET,
-    TResponse: {} as PatientAbhaStatus,
-  },
-  patientAbhaLink: {
-    path: "/api/abdm/patients/{patientId}/abha/link",
-    method: HttpMethod.POST,
-    TRequest: {} as { txn_id: string },
-    TResponse: {} as PatientAbhaStatus,
-  },
-});
+const routes = {
+  ...registryRoutes,
+  ...adminRoutes,
+  ...hipRoutes,
+  ...hiuRoutes,
+  ...identityRoutes,
+  ...devRoutes,
+};
 
 export default routes;
 
-/** The card endpoint is fetched via <img src>; not part of the JSON route table. */
-export const patientAbhaCardUrl = (patientId: string) =>
-  `/api/abdm/patients/${patientId}/abha/card`;
+export { abhaFileUrl } from "@/lib/api/identity";

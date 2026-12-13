@@ -1384,5 +1384,9 @@
   "abdm_use_account": "Use this ABHA",
   "abdm_verify": "Verify",
   "abdm_will_link_on_save": "Will be linked to the patient when you save.",
-  "abdm_yes": "Yes"
+  "abdm_yes": "Yes",
+  "abdm_pending_link_title": "ABHA from registration",
+  "abdm_pending_link_hint": "Proved at the desk while registering {{name}}. Link it to this patient?",
+  "abdm_dismiss": "Dismiss",
+  "abdm_link_this_abha": "Link this ABHA"
 }

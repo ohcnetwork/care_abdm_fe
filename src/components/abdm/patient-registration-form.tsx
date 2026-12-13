@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/hooks/use-translation";
 import careApi, { type AbhaAccountProfile } from "@/lib/careApi";
+import { setPendingLink } from "@/lib/pending-link";
 import { query } from "@/lib/request";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -24,9 +25,9 @@ import { useCallback, useEffect, useState } from "react";
  * at PatientRegistration.tsx:410-416 and posts `extensions` from the form
  * (PatientRegistration.tsx:322-362 via useEntityExtensions.prepareForSubmit).
  *
- * We set `extensions.abdm.txn_id`; the backend post_save receiver
- * (abdm/signals.py) resolves that server-recorded transaction into the ABHA
- * identifiers. The ABHA number itself is never trusted from the browser.
+ * We set `extensions.abdm.abha` (the care_abdm_be AbhaNumber id the journey
+ * produced) and remember it for the new patient's page, which offers to link it
+ * (lib/pending-link.ts). The server re-checks that the desk may use that ABHA.
  *
  * 1 ABHA number is 1 person (`/docs/hiecm/v3/concepts/phr`), so the backend
  * refuses an ABHA that a different patient record already holds. The desk can
@@ -134,10 +135,17 @@ export default function AbdmPatientRegistrationForm({
       // A different patient record already holds this ABHA. The backend refuses
       // the second link (abdm/signals.py `LinkError`), so send no `txn_id`: the
       // prefill stays and the save succeeds without the ABHA.
-      form.setValue(
-        "extensions.abdm.txn_id",
-        r.existingPatient ? undefined : r.txnId,
-        { shouldDirty: true },
+      const abhaId = r.existingPatient ? undefined : r.txnId;
+      form.setValue("extensions.abdm.abha", abhaId, { shouldDirty: true });
+      setPendingLink(
+        abhaId
+          ? {
+              abhaId,
+              abhaNumber: r.abhaNumber,
+              abhaAddress: r.abhaAddress,
+              name: r.profile?.name,
+            }
+          : null,
       );
     },
     [form],
@@ -166,7 +174,8 @@ export default function AbdmPatientRegistrationForm({
 
   const clear = () => {
     setResult(undefined);
-    form.setValue("extensions.abdm.txn_id", undefined, { shouldDirty: true });
+    form.setValue("extensions.abdm.abha", undefined, { shouldDirty: true });
+    setPendingLink(null);
   };
 
   const linkedElsewhere = result?.existingPatient;
