@@ -1,5 +1,4 @@
 import FieldHelp, { type FieldHelpContent } from "@/components/abdm/field-help";
-import HprGate, { hprGateBlock } from "@/components/abdm/hpr-gate";
 import MasterSelect from "@/components/abdm/master-select";
 import { OtpField } from "@/components/abdm/otp-field";
 import FailureNotice from "@/components/abdm/failure-notice";
@@ -41,13 +40,16 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useTranslation } from "@/hooks/use-translation";
+import { Checkbox } from "@/components/ui/checkbox";
 import careApi, {
-  type AbdmBridgeState,
-  type AbdmFacilityConfig,
   type AbdmHfrFacility,
   type AbdmHfrSearchResult,
-  type AbdmHfrState,
 } from "@/lib/careApi";
+import type {
+  HfrRadiusQuery,
+  HfrState,
+  RegistryFacilityConfig,
+} from "@/lib/api/registry";
 import { mutate, query } from "@/lib/request";
 import { cn } from "@/lib/utils";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -57,6 +59,9 @@ import {
   CircleDashed,
   Link2,
   Loader2,
+  LocateFixed,
+  Power,
+  RefreshCw,
   Search,
 } from "lucide-react";
 import { navigate } from "raviger";
@@ -71,8 +76,11 @@ import { useState } from "react";
  * the source, and the record is stored as it came (the 2026-09-14 name-mismatch refusal).
  *
  * Linked: the record read-only, the HIP name (the 1 typed field, what patients see), and the
- * services block: register the facility as HIP and HIU on the bridge, the issued HIP ID, the
- * bridge status. Layout is append-only: results grow below the fields.
+ * services block: the HIP and HIU roles, the issued HIP and HIU IDs, the registration status
+ * care_abdm_be keeps, and sync / deactivate. Layout is append-only: results grow below the fields.
+ *
+ * care_abdm_be links without an HPR session (`facility/link/`), so only the HFR registration
+ * wizard is gated on one.
  */
 
 const HIP_NAME_RE = /^[A-Za-z0-9 ]{1,15}$/;
@@ -168,9 +176,12 @@ export function RegistryFinder({
   currentId,
   busy,
   idPrefix = "abdm-hfr",
+  radius,
 }: {
   lookup: (id: string) => Promise<AbdmHfrFacility>;
   search: (args: RegistrySearchArgs) => Promise<AbdmHfrSearchResult>;
+  /** Search around a point (`searchWithinRadiusWithFilter`); the section shows only when given. */
+  radius?: (args: HfrRadiusQuery) => Promise<AbdmHfrSearchResult>;
   onPick: (record: AbdmHfrFacility) => void;
   pickLabel: string;
   currentId?: string;
@@ -195,10 +206,12 @@ export function RegistryFinder({
     onSuccess: setLookedUp,
     onError: (e) => setError(noticeFromError(e, t("abdm_hfr_not_found"))),
   });
+  const [near, setNear] = useState<HfrRadiusQuery | null>(null);
   const searchRun = useQuery<AbdmHfrSearchResult>({
-    queryKey: [idPrefix, "hfr-search", searched],
-    queryFn: () => search(searched as RegistrySearchArgs),
-    enabled: Boolean(searched && searched.name.length >= 3),
+    queryKey: [idPrefix, "hfr-search", searched, near],
+    queryFn: () =>
+      near && radius ? radius(near) : search(searched as RegistrySearchArgs),
+    enabled: Boolean(near || (searched && searched.name.length >= 3)),
     retry: false,
   });
   const pending = Boolean(busy) || lookupRun.isPending;
@@ -206,6 +219,7 @@ export function RegistryFinder({
     name.trim().length >= 3 && Boolean(state) && Boolean(ownership);
   const runSearch = () => {
     if (!canSearch) return;
+    setNear(null);
     setSearched({ name: name.trim(), state, ownership });
   };
 
@@ -334,7 +348,17 @@ export function RegistryFinder({
           {t("abdm_hfr_search_help")}
         </p>
       </div>
-      {searched && (
+      {radius && (
+        <RadiusSearch
+          idPrefix={idPrefix}
+          busy={pending}
+          onSearch={(args) => {
+            setSearched(null);
+            setNear(args);
+          }}
+        />
+      )}
+      {(searched || near) && (
         <div className="grid gap-2">
           {searchRun.isFetching && (
             <span className="text-muted-foreground flex items-center gap-2 text-xs">
@@ -416,6 +440,136 @@ export function RegistryFinder({
   );
 }
 
+/**
+ * "Near a place": HFR's radius search around a latitude and longitude (the browser's location or
+ * typed), with an optional name filter. Collapsed by default: the ID and the name search come first.
+ */
+function RadiusSearch({
+  idPrefix,
+  busy,
+  onSearch,
+}: {
+  idPrefix: string;
+  busy: boolean;
+  onSearch: (args: HfrRadiusQuery) => void;
+}) {
+  const { t } = useTranslation();
+  const [lat, setLat] = useState("");
+  const [lon, setLon] = useState("");
+  const [km, setKm] = useState("5");
+  const [locating, setLocating] = useState(false);
+  const [geoError, setGeoError] = useState("");
+  const latN = Number(lat);
+  const lonN = Number(lon);
+  const kmN = Number(km);
+  const valid =
+    lat.trim() !== "" &&
+    lon.trim() !== "" &&
+    Math.abs(latN) <= 90 &&
+    Math.abs(lonN) <= 180 &&
+    kmN > 0 &&
+    kmN <= 100;
+  const locate = () => {
+    if (!navigator.geolocation) {
+      setGeoError(t("abdm_reg_radius_no_location"));
+      return;
+    }
+    setLocating(true);
+    setGeoError("");
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLat(pos.coords.latitude.toFixed(6));
+        setLon(pos.coords.longitude.toFixed(6));
+        setLocating(false);
+      },
+      () => {
+        setGeoError(t("abdm_reg_radius_no_location"));
+        setLocating(false);
+      },
+      { timeout: 10_000 },
+    );
+  };
+  return (
+    <details className="grid gap-2 text-sm">
+      <summary className="cursor-pointer font-medium">
+        {t("abdm_reg_radius_title")}
+      </summary>
+      <div className="grid gap-2 pt-2">
+        <p className="text-muted-foreground text-xs">
+          {t("abdm_reg_radius_help")}
+        </p>
+        <div className="grid gap-2 sm:grid-cols-[1fr_1fr_6rem_auto]">
+          <div className="grid gap-1">
+            <Label htmlFor={`${idPrefix}-lat`} className="text-xs">
+              {t("abdm_reg_latitude")}
+            </Label>
+            <Input
+              id={`${idPrefix}-lat`}
+              inputMode="decimal"
+              placeholder="12.9716"
+              value={lat}
+              onChange={(e) => setLat(e.target.value)}
+            />
+          </div>
+          <div className="grid gap-1">
+            <Label htmlFor={`${idPrefix}-lon`} className="text-xs">
+              {t("abdm_reg_longitude")}
+            </Label>
+            <Input
+              id={`${idPrefix}-lon`}
+              inputMode="decimal"
+              placeholder="77.5946"
+              value={lon}
+              onChange={(e) => setLon(e.target.value)}
+            />
+          </div>
+          <div className="grid gap-1">
+            <Label htmlFor={`${idPrefix}-km`} className="text-xs">
+              {t("abdm_reg_radius_km")}
+            </Label>
+            <Input
+              id={`${idPrefix}-km`}
+              inputMode="numeric"
+              value={km}
+              onChange={(e) => setKm(e.target.value)}
+            />
+          </div>
+          <div className="flex items-end gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-12 md:h-10"
+              disabled={locating}
+              onClick={locate}
+              aria-label={t("abdm_reg_radius_locate")}
+            >
+              {locating ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <LocateFixed className="size-4" />
+              )}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-12 md:h-10"
+              disabled={busy || !valid}
+              onClick={() =>
+                onSearch({ centerLat: latN, centerLon: lonN, radiusInKm: kmN })
+              }
+            >
+              <Search className="size-4" /> {t("abdm_hfr_search")}
+            </Button>
+          </div>
+        </div>
+        {geoError && <span className="text-destructive text-xs">{geoError}</span>}
+      </div>
+    </details>
+  );
+}
+
 function StatusLine({
   done,
   label,
@@ -456,31 +610,29 @@ export default function RegistryCard({
   hipNameHelp,
   dirty,
   busy,
-  bridge,
   onChange,
   onLinked,
   onRegisterServices,
 }: {
   facilityId: string;
-  config: AbdmFacilityConfig;
+  config: RegistryFacilityConfig;
   hipNameHelp: FieldHelpContent;
   /** The page holds unsaved edits; services registration waits for a save. */
   dirty: boolean;
   busy: boolean;
-  bridge?: AbdmBridgeState;
-  onChange: (next: Partial<AbdmFacilityConfig>) => void;
-  onLinked: (config: AbdmFacilityConfig) => void;
-  onRegisterServices: () => void;
+  onChange: (next: Partial<RegistryFacilityConfig>) => void;
+  onLinked: (config: RegistryFacilityConfig) => void;
+  /** Register again under the bridge; `roles` changes what the facility is registered as. */
+  onRegisterServices: (roles?: { is_hip?: boolean; is_hiu?: boolean }) => void;
 }) {
   const { t } = useTranslation();
   const [error, setError] = useState<FailureNoticeProps>();
   const [changing, setChanging] = useState(false);
   const [otpTxn, setOtpTxn] = useState("");
   const [otp, setOtp] = useState("");
-  const [otpSource, setOtpSource] = useState("");
   const [otpMessage, setOtpMessage] = useState("");
 
-  const state = useQuery<AbdmHfrState>({
+  const state = useQuery<HfrState>({
     queryKey: ["abdm", "facility", facilityId, "hfr"],
     queryFn: query(careApi.hfrOnboarding, {
       pathParams: { facilityId },
@@ -489,7 +641,7 @@ export default function RegistryCard({
     retry: false,
   });
   const link = useMutation<
-    { config: AbdmFacilityConfig; registry: AbdmHfrFacility },
+    { config: RegistryFacilityConfig; registry: AbdmHfrFacility },
     unknown,
     string
   >({
@@ -504,29 +656,60 @@ export default function RegistryCard({
     },
     onError: (e) => setError(noticeFromError(e, t("abdm_hfr_link_failed"))),
   });
+  // care_abdm_be fills the programme `source` from its own settings: no code is typed here.
   const otpAction = useMutation<
-    { transactionId?: string; message: string; status: string },
+    {
+      transactionId?: string;
+      message: string;
+      status: string;
+      config?: RegistryFacilityConfig;
+    },
     unknown,
     "send" | "validate"
   >({
     mutationFn: (action) =>
       mutate(careApi.hfrOtp, { pathParams: { facilityId }, silent: true })({
         action,
-        facility_id: config.facility_id,
         transaction_id: otpTxn,
         otp,
-        source: otpSource,
-        source_id: otpSource,
       }),
     onMutate: () => setError(undefined),
     onSuccess: (data, action) => {
-      if (action === "send") setOtpTxn(data.transactionId ?? "");
-      setOtpMessage(data.message);
+      if (action === "send") {
+        setOtpTxn(data.transactionId ?? "");
+        setOtpMessage(data.message || t("abdm_reg_otp_sent"));
+        return;
+      }
+      setOtpTxn("");
+      setOtp("");
+      setOtpMessage(t("abdm_reg_contact_verified_now"));
+      if (data.config) onLinked(data.config);
     },
     onError: (e) => setError(noticeFromError(e, t("abdm_hfr_otp_failed"))),
   });
+  const lifecycle = useMutation<
+    RegistryFacilityConfig,
+    unknown,
+    "sync" | "deactivate"
+  >({
+    mutationFn: (action) =>
+      mutate(
+        action === "sync" ? careApi.facilitySync : careApi.facilityDeactivate,
+        { pathParams: { facilityId }, silent: true },
+      )({}),
+    onMutate: () => setError(undefined),
+    onSuccess: onLinked,
+    onError: (e, action) =>
+      setError(
+        noticeFromError(
+          e,
+          t(action === "sync" ? "abdm_reg_sync_failed" : "abdm_reg_deactivate_failed"),
+        ),
+      ),
+  });
 
-  const pending = busy || link.isPending || otpAction.isPending;
+  const pending =
+    busy || link.isPending || otpAction.isPending || lifecycle.isPending;
   const onboarding = state.data?.onboarding;
   const onboardingOpen =
     onboarding &&
@@ -535,22 +718,10 @@ export default function RegistryCard({
   const linked = Boolean(config.facility_id);
   const hipNameInvalid =
     Boolean(config.hip_name) && !HIP_NAME_RE.test(config.hip_name);
-  // Registry work needs a facility manager's HPR session (nhpr/facility.py:159-165); the finder and
-  // the registration entry are shown as blocked rather than as a form the registry will refuse.
-  const blocked = hprGateBlock(state.data?.hprSession);
-  const bridgeOk = Boolean(
-    bridge?.bridge?.url && bridge.bridge.url === bridge.callback_url,
-  );
-
-  const gated = (node: ReactNode) => (
-    <HprGate
-      session={state.data?.hprSession}
-      loading={state.isLoading}
-      onSession={() => state.refetch()}
-    >
-      {node}
-    </HprGate>
-  );
+  // HFR registration needs a facility manager's HPR session; the wizard page gates itself.
+  const isHip = config.is_hip ?? true;
+  const isHiu = config.is_hiu ?? true;
+  const inactive = config.status === "inactive";
 
   const finder = (
     <RegistryFinder
@@ -571,6 +742,12 @@ export default function RegistryCard({
           queryParams: { name, state: stateCode, ownership },
           silent: true,
         })({ signal: new AbortController().signal })
+      }
+      radius={(args) =>
+        mutate(careApi.hfrRadiusSearch, {
+          pathParams: { facilityId },
+          silent: true,
+        })(args)
       }
       onPick={(record) => link.mutate(record.facilityId)}
     />
@@ -612,7 +789,7 @@ export default function RegistryCard({
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-5">
-        {!linked && gated(finder)}
+        {!linked && finder}
 
         {linked && (
           <>
@@ -651,7 +828,7 @@ export default function RegistryCard({
                 <p className="text-muted-foreground text-xs">
                   {t("abdm_hfr_change_link_help")}
                 </p>
-                {gated(finder)}
+                {finder}
               </div>
             )}
 
@@ -691,6 +868,44 @@ export default function RegistryCard({
                 <p className="text-muted-foreground text-xs">
                   {t("abdm_hip_id_help")}
                 </p>
+                {config.hiu_id && (
+                  <p className="text-xs">
+                    {t("abdm_reg_hiu_id")}:{" "}
+                    <span className="font-mono">{config.hiu_id}</span>
+                  </p>
+                )}
+              </div>
+              <div className="grid gap-2 md:col-span-2">
+                <span className="text-sm font-medium">
+                  {t("abdm_reg_roles")}
+                </span>
+                <div className="flex flex-wrap gap-4">
+                  {(
+                    [
+                      ["is_hip", isHip, "abdm_reg_role_hip"],
+                      ["is_hiu", isHiu, "abdm_reg_role_hiu"],
+                    ] as const
+                  ).map(([key, on, label]) => (
+                    <label key={key} className="flex items-center gap-2 text-sm">
+                      <Checkbox
+                        checked={on}
+                        disabled={
+                          pending ||
+                          dirty ||
+                          // At least 1 role: care_abdm_be refuses neither.
+                          (on && (key === "is_hip" ? !isHiu : !isHip))
+                        }
+                        onCheckedChange={(value) =>
+                          onRegisterServices({ [key]: Boolean(value) })
+                        }
+                      />
+                      {t(label)}
+                    </label>
+                  ))}
+                </div>
+                <p className="text-muted-foreground text-xs">
+                  {t("abdm_reg_roles_help")}
+                </p>
               </div>
             </div>
 
@@ -700,23 +915,27 @@ export default function RegistryCard({
               </summary>
               <div className="grid gap-2 pt-3">
                 <p className="text-muted-foreground text-xs">
-                  {t("abdm_hfr_otp_help")}
+                  {t("abdm_reg_otp_help")}
                 </p>
-                <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
-                  <Input
-                    placeholder={t("abdm_hfr_otp_source")}
-                    value={otpSource}
-                    onChange={(e) => setOtpSource(e.target.value)}
+                <div className="flex flex-wrap items-center gap-3">
+                  <StatusLine
+                    done={Boolean(config.contact_verified_at)}
+                    label={t("abdm_reg_contact_verified")}
+                    value={
+                      config.contact_verified_at
+                        ? new Date(config.contact_verified_at).toLocaleString()
+                        : t("abdm_not_recorded")
+                    }
                   />
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="h-12 md:h-10"
-                    disabled={pending || !otpSource}
+                    className="ml-auto h-12 md:h-10"
+                    disabled={pending}
                     onClick={() => otpAction.mutate("send")}
                   >
-                    {t("abdm_send_otp")}
+                    {otpTxn ? t("abdm_reg_otp_resend") : t("abdm_send_otp")}
                   </Button>
                 </div>
                 {otpTxn && (
@@ -765,24 +984,14 @@ export default function RegistryCard({
                     : t("abdm_not_recorded")
                 }
               />
-              <span
-                className={cn(
-                  "inline-flex items-center gap-1.5 text-xs",
-                  heroMuted,
-                )}
-              >
-                {bridgeOk
-                  ? t("abdm_bridge_registered")
-                  : t("abdm_bridge_not_registered")}
-                <a
-                  href="/admin/abdm"
-                  className="text-white underline-offset-4 hover:underline"
-                >
-                  {t("abdm_bridge_admin_link")}
-                </a>
+              <span className={cn("text-xs", heroMuted)}>
+                {t("abdm_reg_status")}:{" "}
+                <span className="text-white">
+                  {t(`abdm_reg_status_${config.status || "pending"}`)}
+                </span>
               </span>
             </div>
-            <div className="ml-auto flex items-center gap-2">
+            <div className="ml-auto flex flex-wrap items-center gap-2">
               {dirty && (
                 <span className={cn("text-xs", heroMuted)}>
                   {t("abdm_save_before_register")}
@@ -796,10 +1005,51 @@ export default function RegistryCard({
                 disabled={
                   pending || dirty || hipNameInvalid || !config.hip_name
                 }
-                onClick={onRegisterServices}
+                onClick={() =>
+                  onRegisterServices(
+                    inactive ? { is_hip: isHip, is_hiu: isHiu } : undefined,
+                  )
+                }
               >
-                {t("abdm_register_hrp_service")}
+                {inactive
+                  ? t("abdm_reg_reactivate")
+                  : t("abdm_register_hrp_service")}
               </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className={heroGhost}
+                disabled={pending}
+                title={t("abdm_reg_sync_help")}
+                onClick={() => lifecycle.mutate("sync")}
+              >
+                <RefreshCw
+                  className={cn(
+                    "size-4",
+                    lifecycle.isPending &&
+                      lifecycle.variables === "sync" &&
+                      "animate-spin",
+                  )}
+                />
+                {t("abdm_reg_sync")}
+              </Button>
+              {!inactive && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className={heroGhost}
+                  disabled={pending}
+                  onClick={() => {
+                    if (window.confirm(t("abdm_reg_deactivate_confirm")))
+                      lifecycle.mutate("deactivate");
+                  }}
+                >
+                  <Power className="size-4" />
+                  {t("abdm_reg_deactivate")}
+                </Button>
+              )}
             </div>
           </>
         ) : (
@@ -821,7 +1071,6 @@ export default function RegistryCard({
               type="button"
               className="ml-auto"
               size="sm"
-              disabled={Boolean(blocked)}
               variant={onboardingOpen ? "default" : "outline"}
               onClick={() =>
                 navigate(`/facility/${facilityId}/abdm/hfr/register`)

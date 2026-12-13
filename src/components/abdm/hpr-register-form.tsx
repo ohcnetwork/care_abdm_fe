@@ -18,7 +18,8 @@ import {
 import NhprField from "@/components/abdm/nhpr-field";
 import { Input } from "@/components/ui/input";
 import { useTranslation } from "@/hooks/use-translation";
-import careApi, { type AbdmHprState } from "@/lib/careApi";
+import careApi from "@/lib/careApi";
+import type { HprState } from "@/lib/api/registry";
 import { mutate } from "@/lib/request";
 import { cn } from "@/lib/utils";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -188,7 +189,7 @@ export default function HprRegisterForm({
   onDone,
   embedded,
 }: {
-  state: AbdmHprState;
+  state: HprState;
   onDone?: () => void;
   /** True when a sheet holds this form: the sheet header carries the title (ADR-017). */
   embedded?: boolean;
@@ -311,7 +312,7 @@ export default function HprRegisterForm({
   const declaration = (work.facilityDeclarationData as Json) ?? {};
   const isUpdate = Boolean(state.profile?.registeredAt);
 
-  const register = useMutation<AbdmHprState, unknown, void>({
+  const register = useMutation<HprState, unknown, void>({
     mutationFn: () =>
       mutate(isUpdate ? careApi.hprRegisterUpdate : careApi.hprRegister, {
         silent: true,

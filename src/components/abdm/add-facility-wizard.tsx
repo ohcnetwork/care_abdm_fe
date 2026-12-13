@@ -7,8 +7,6 @@ import {
 import CareFacilityForm from "@/components/abdm/care-facility-form";
 import FieldHelp from "@/components/abdm/field-help";
 import HfrOnboardingWizard from "@/components/abdm/hfr-onboarding-wizard";
-import HprGate, { gateSessionFromHprState } from "@/components/abdm/hpr-gate";
-import { hprQueryKey } from "@/components/abdm/nhpr-shared";
 import { errorMessage } from "@/components/abdm/nhpr-shared";
 import {
   RegistryFinder,
@@ -32,13 +30,13 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useTranslation } from "@/hooks/use-translation";
 import careApi, {
-  type AbdmCreateFacilityResponse,
   type AbdmFacilityPrefill,
-  type AbdmHfrState,
   type CareGovtOrganization,
   type CareGovtOrganizationParent,
   type FacilityBridgeActionResponse,
 } from "@/lib/careApi";
+import type { CreateFacilityResponse, HfrState } from "@/lib/api/registry";
+import { activeFacility } from "@/lib/facility";
 import { cleanQuery } from "@/lib/query-params";
 import { mutate, query } from "@/lib/request";
 import { cn } from "@/lib/utils";
@@ -112,8 +110,10 @@ function chainFromDetail(org: CareGovtOrganization): CareGovtOrganization[] {
 }
 
 function serverFieldErrors(error: unknown): Record<string, string> {
-  const cause = (error as { cause?: { errors?: unknown } })?.cause;
-  const list = cause?.errors;
+  // CARE answers `{errors: [{loc, msg}]}`; the request layer keeps that list as `raw_errors`.
+  const cause = (error as { cause?: { errors?: unknown; raw_errors?: unknown } })
+    ?.cause;
+  const list = cause?.raw_errors ?? cause?.errors;
   if (!Array.isArray(list)) return {};
   const out: Record<string, string> = {};
   for (const item of list) {
@@ -235,7 +235,7 @@ export default function AddFacilityWizard() {
     onError: (e) => setActionError(errorMessage(e, t("abdm_hfr_not_found"))),
   });
 
-  const create = useMutation<AbdmCreateFacilityResponse, unknown, void>({
+  const create = useMutation<CreateFacilityResponse, unknown, void>({
     mutationFn: () =>
       mutate(careApi.createFacility, { silent: true })({
         care: toCreateBody(draft),
@@ -250,6 +250,9 @@ export default function AddFacilityWizard() {
     },
     onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: ["abdm", "admin", "overview"] });
+      // The CARE facility exists; a refused registry link is said here and retried from setup.
+      if (data.link_error)
+        setActionError(t("abdm_reg_link_after_create_failed", { error: data.link_error }));
       setWizardParams({
         mode,
         facility: data.facility.id,
@@ -272,12 +275,7 @@ export default function AddFacilityWizard() {
     },
   });
 
-  const hprState = useQuery({
-    queryKey: hprQueryKey,
-    queryFn: query(careApi.hprState, { silent: true }),
-    retry: false,
-  });
-  const facilityState = useQuery<AbdmHfrState>({
+  const facilityState = useQuery<HfrState>({
     queryKey: ["abdm", "facility", facilityId, "hfr"],
     queryFn: query(careApi.hfrOnboarding, {
       pathParams: { facilityId: facilityId ?? "" },
@@ -456,14 +454,16 @@ export default function AddFacilityWizard() {
               <CardDescription>{t("abdm_add_find_help")}</CardDescription>
             </CardHeader>
             <CardContent>
-              {/* No facility exists yet, so the session comes from the person's own HPR state
-                  (nhpr/professional.py:686-698) rather than from hfr_state. */}
-              <HprGate
-                session={gateSessionFromHprState(hprState.data)}
-                loading={hprState.isLoading}
-                onSession={() => hprState.refetch()}
-              >
-                <RegistryFinder
+              {/* care_abdm_be searches HFR as a facility's desk (no HPR session needed), so the
+                  search runs under the facility last opened; with none, it cannot run. */}
+              {!activeFacility() && (
+                <Alert variant="warning" className="mb-4">
+                  <AlertDescription>
+                    {t("abdm_add_search_needs_facility")}
+                  </AlertDescription>
+                </Alert>
+              )}
+              <RegistryFinder
                   idPrefix="abdm-add"
                   busy={busy}
                   pickLabel={t("abdm_add_pick")}
@@ -484,7 +484,6 @@ export default function AddFacilityWizard() {
                   }
                   onPick={(record) => prefill.mutate(record.facilityId)}
                 />
-              </HprGate>
             </CardContent>
             <CardFooter className="border-t">
               <Button type="button" variant="ghost" size="sm" onClick={restart}>

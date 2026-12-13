@@ -1,5 +1,9 @@
 import type { FieldHelpContent } from "@/components/abdm/field-help";
 import { useTranslation } from "@/hooks/use-translation";
+import {
+  type RegistryFacilityConfig,
+  ownerSubtypeCodes,
+} from "@/lib/api/registry";
 import careApi, { type AbdmMasterRow } from "@/lib/careApi";
 import { query } from "@/lib/request";
 import { useQuery } from "@tanstack/react-query";
@@ -20,7 +24,10 @@ export function errorMessage(error: unknown, fallback: string) {
   return fallback;
 }
 
-/** 1 NHPR code list (`GET nhpr/masters/<kind>`), cached 1 h in the browser and 24 h on the server. */
+/**
+ * 1 registry code list (care_abdm_be `hfr/masters/`, `hpr/masters/`, `hpid/categories/`), cached
+ * 1 h in the browser. `owner-subtype-codes` has no registry list and is answered here.
+ */
 export function useMaster(
   kind: string,
   params: Record<string, string> = {},
@@ -29,11 +36,14 @@ export function useMaster(
   const clean = Object.fromEntries(Object.entries(params).filter(([, v]) => v));
   return useQuery<{ results: AbdmMasterRow[] }>({
     queryKey: ["abdm", "nhpr", "masters", kind, clean],
-    queryFn: query(careApi.nhprMasters, {
-      pathParams: { kind },
-      queryParams: clean,
-      silent: true,
-    }),
+    queryFn:
+      kind === "owner-subtype-codes"
+        ? async () => ({ results: ownerSubtypeCodes(clean.ownership ?? "") })
+        : query(careApi.nhprMasters, {
+            pathParams: { kind },
+            queryParams: clean,
+            silent: true,
+          }),
     enabled,
     staleTime: 60 * 60 * 1000,
     retry: false,
@@ -103,3 +113,63 @@ export const embeddedCard = {
   card: "border-0 bg-transparent py-0 shadow-none ring-0",
   padding: "px-0",
 } as const;
+
+/** The dot, line and badge tone for a facility's ABDM registration (home row, setup header). */
+export function facilityStatus(
+  registration: {
+    isLoading: boolean;
+    isError: boolean;
+    data?: RegistryFacilityConfig;
+  },
+  t: (key: string) => string,
+): {
+  dot: string;
+  label: string;
+  variant: "neutral" | "success" | "warning" | "destructive";
+} {
+  if (registration.isLoading)
+    return {
+      dot: "bg-gray-400",
+      label: t("abdm_reg_status_checking"),
+      variant: "neutral",
+    };
+  if (registration.isError)
+    return {
+      dot: "bg-red-600",
+      label: t("abdm_reg_status_unknown"),
+      variant: "destructive",
+    };
+  const data = registration.data;
+  if (!data?.facility_id)
+    return {
+      dot: "bg-gray-400",
+      label: t("abdm_reg_status_not_linked"),
+      variant: "neutral",
+    };
+  switch (data.status) {
+    case "registered":
+      return {
+        dot: "bg-green-600",
+        label: t("abdm_reg_status_registered"),
+        variant: "success",
+      };
+    case "failed":
+      return {
+        dot: "bg-red-600",
+        label: t("abdm_reg_status_failed"),
+        variant: "destructive",
+      };
+    case "inactive":
+      return {
+        dot: "bg-gray-400",
+        label: t("abdm_reg_status_inactive"),
+        variant: "neutral",
+      };
+    default:
+      return {
+        dot: "bg-amber-500",
+        label: t("abdm_reg_status_pending"),
+        variant: "warning",
+      };
+  }
+}

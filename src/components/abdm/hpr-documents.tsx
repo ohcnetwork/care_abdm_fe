@@ -14,8 +14,8 @@ import {
 import { useTranslation } from "@/hooks/use-translation";
 import careApi, {
   type AbdmDocumentSlot,
-  type AbdmHprState,
 } from "@/lib/careApi";
+import type { HprState } from "@/lib/api/registry";
 import { mutate, query } from "@/lib/request";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -34,7 +34,7 @@ function fileToBase64(file: File): Promise<string> {
   });
 }
 
-export default function HprDocuments({ state }: { state: AbdmHprState }) {
+export default function HprDocuments({ state }: { state: HprState }) {
   const { t } = useTranslation();
   const [error, setError] = useState<string>();
   const [message, setMessage] = useState<string>();

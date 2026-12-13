@@ -1,5 +1,7 @@
+import { facilityStatus } from "@/components/abdm/nhpr-shared";
 import PluginComponent from "@/components/common/plugin-component";
 import { useTranslation } from "@/hooks/use-translation";
+import type { RegistryFacilityConfig } from "@/lib/api/registry";
 import careApi from "@/lib/careApi";
 import { query } from "@/lib/request";
 import { type FacilityLike } from "@/lib/types/facility";
@@ -29,18 +31,19 @@ export default function AbdmFacilityHomeActions({
 }) {
   const { t } = useTranslation();
 
-  const gateway = useQuery({
-    queryKey: ["abdm", "gateway-status"],
-    queryFn: query(careApi.gatewayStatus, { silent: true }),
+  // The facility's own ABDM registration (care_abdm_be `registry/facility/`), not a gateway ping:
+  // care_abdm_be has no gateway health route, and the registration is what this row leads to.
+  const registration = useQuery<RegistryFacilityConfig>({
+    queryKey: ["abdm", "facility", facility.id],
+    queryFn: query(careApi.facilityAbdm, {
+      pathParams: { facilityId: facility.id },
+      silent: true,
+    }),
     retry: false,
+    staleTime: 60_000,
   });
 
-  const status = gateway.isLoading
-    ? { dot: "bg-gray-400", label: t("abdm_gateway_checking") }
-    : gateway.data?.ok
-      ? { dot: "bg-green-600", label: t("abdm_gateway_connected") }
-      : { dot: "bg-red-600", label: t("abdm_gateway_unreachable") };
-
+  const status = facilityStatus(registration, t);
   return (
     <PluginComponent>
       <Link
@@ -64,3 +67,4 @@ export default function AbdmFacilityHomeActions({
     </PluginComponent>
   );
 }
+

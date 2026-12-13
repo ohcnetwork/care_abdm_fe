@@ -19,7 +19,8 @@ import NhprField from "@/components/abdm/nhpr-field";
 import { OtpField } from "@/components/abdm/otp-field";
 import { Input } from "@/components/ui/input";
 import { useTranslation } from "@/hooks/use-translation";
-import careApi, { type AbdmHprState } from "@/lib/careApi";
+import careApi from "@/lib/careApi";
+import type { HprState } from "@/lib/api/registry";
 import { mutate } from "@/lib/request";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
@@ -47,7 +48,7 @@ export default function HpidCreateWizard({
   embedded,
   onDone,
 }: {
-  state: AbdmHprState;
+  state: HprState;
   /** True when a sheet holds this wizard: the sheet header carries the title (ADR-017). */
   embedded?: boolean;
   /** The sheet closes itself when the registry gives the HPR ID (ADR-017). */
@@ -70,7 +71,7 @@ export default function HpidCreateWizard({
   const [role, setRole] = useState(1);
 
   const act = useMutation<
-    AbdmHprState,
+    HprState,
     unknown,
     { action: Action; body?: Record<string, unknown> }
   >({
@@ -84,9 +85,8 @@ export default function HpidCreateWizard({
       if (next.profile) onDone?.();
     },
     onError: (e) => {
-      const cause = (e as { cause?: AbdmHprState }).cause;
-      if (cause && "transaction" in cause)
-        qc.setQueryData(hprQueryKey, { ...cause, errors: undefined });
+      // care_abdm_be answers the error alone; read the state back (an expired journey drops out).
+      qc.invalidateQueries({ queryKey: hprQueryKey });
       setError(errorMessage(e, t("abdm_hpid_failed")));
     },
   });

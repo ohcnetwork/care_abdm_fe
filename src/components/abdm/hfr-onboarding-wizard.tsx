@@ -24,7 +24,8 @@ import NhprField from "@/components/abdm/nhpr-field";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useTranslation } from "@/hooks/use-translation";
-import careApi, { type AbdmHfrState, type AbdmHfrStep } from "@/lib/careApi";
+import careApi, { type AbdmHfrStep } from "@/lib/careApi";
+import type { BeOnboardingPrefill, HfrState } from "@/lib/api/registry";
 import { mutate, query } from "@/lib/request";
 import { cn } from "@/lib/utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -199,18 +200,29 @@ export default function HfrOnboardingWizard({
   /** Inside the "Add a facility" wizard (ADR-016): no page frame, no header, no setup link. */
   embedded?: boolean;
   /** Called once the submit step succeeds. */
-  onSubmitted?: (state: AbdmHfrState) => void;
+  onSubmitted?: (state: HfrState) => void;
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const key = ["abdm", "facility", facilityId, "hfr"];
-  const state = useQuery<AbdmHfrState>({
+  const state = useQuery<HfrState>({
     queryKey: key,
     queryFn: query(careApi.hfrOnboarding, {
       pathParams: { facilityId },
       silent: true,
     }),
     retry: false,
+  });
+  // The step bodies care_abdm_be builds from the CARE facility (`hfr/onboarding/prefill/`): they
+  // seed every step a saved onboarding does not already hold. Nothing is sent until a step is saved.
+  const prefill = useQuery<BeOnboardingPrefill>({
+    queryKey: [...key, "prefill"],
+    queryFn: query(careApi.hfrPrefillBodies, {
+      pathParams: { facilityId },
+      silent: true,
+    }),
+    retry: false,
+    staleTime: Infinity,
   });
   const [step, setStep] = useState<AbdmHfrStep>("dedup");
   // A refusal the state does not hold (a plug rule before any call). A registry refusal is stored
@@ -247,12 +259,24 @@ export default function HfrOnboardingWizard({
 
   useEffect(() => {
     const s = state.data;
-    if (!s) return;
+    if (!s || prefill.isLoading) return;
+    const bodies = prefill.data?.bodies ?? {};
+    const pfDedup = (bodies.dedup ?? {}) as Record<string, string>;
+    const pfBasic = bodies.basic?.facilityInformation;
     setDedup((d) => ({
       ...d,
-      name: d.name || s.prefill.facilityName,
-      address: d.address || s.prefill.address,
+      name: d.name || pfDedup.name || s.prefill.facilityName,
+      address: d.address || pfDedup.address || s.prefill.address,
+      district: d.district || pfDedup.district || "",
+      subDistrict: d.subDistrict || pfDedup.subDistrict || "",
     }));
+    const pfSource = String(
+      (bodies.submit as Json | undefined)?.sourceOfInformation ?? "",
+    );
+    if (pfSource)
+      setSubmitInfo((x) =>
+        x.sourceOfInformation ? x : { sourceOfInformation: pfSource },
+      );
     if (s.onboarding?.basic && Object.keys(s.onboarding.basic).length) {
       setBasic((b) => (Object.keys(b).length ? b : s.onboarding!.basic));
       const uploads = s.onboarding.basic.facilityUploads as Json | undefined;
@@ -272,7 +296,9 @@ export default function HfrOnboardingWizard({
       setBasic((b) =>
         Object.keys(b).length
           ? b
-          : {
+          : pfBasic && Object.keys(pfBasic).length
+            ? pfBasic
+            : {
               facilityName: s.prefill.facilityName,
               facilityAddressDetails: {
                 country: "India",
@@ -297,15 +323,23 @@ export default function HfrOnboardingWizard({
             },
       );
     }
-    if (s.onboarding?.additional && Object.keys(s.onboarding.additional).length)
+    const savedAdditional =
+      s.onboarding?.additional && Object.keys(s.onboarding.additional).length
+        ? s.onboarding.additional
+        : bodies.additional;
+    if (savedAdditional && Object.keys(savedAdditional).length)
       setAdditional((a) =>
         Object.keys(a.linkedProgramIds as Json).length
           ? a
-          : s.onboarding!.additional,
+          : { ...a, ...savedAdditional },
       );
-    if (s.onboarding?.detailed && Object.keys(s.onboarding.detailed).length)
+    const savedDetailed =
+      s.onboarding?.detailed && Object.keys(s.onboarding.detailed).length
+        ? s.onboarding.detailed
+        : bodies.detailed;
+    if (savedDetailed && Object.keys(savedDetailed).length)
       setDetailed((d) =>
-        (d.specialities as unknown[]).length ? d : s.onboarding!.detailed,
+        (d.specialities as unknown[]).length ? d : { ...d, ...savedDetailed },
       );
     if (s.onboarding) {
       const next: Record<string, AbdmHfrStep> = {
@@ -322,10 +356,10 @@ export default function HfrOnboardingWizard({
           : current,
       );
     }
-  }, [state.data]);
+  }, [state.data, prefill.data, prefill.isLoading]);
 
   const run = useMutation<
-    AbdmHfrState,
+    HfrState,
     unknown,
     { step: AbdmHfrStep; payload: Json }
   >({
@@ -341,13 +375,12 @@ export default function HfrOnboardingWizard({
       if (vars.step !== "submit" && index >= 0) setStep(STEPS[index + 1]);
       if (vars.step === "submit") onSubmitted?.(data);
     },
-    onError: (e) => {
-      const cause = (e as { cause?: AbdmHfrState }).cause;
-      if (cause && cause.onboarding !== undefined)
-        qc.setQueryData(key, { ...cause, errors: undefined });
-      // The stored failure block carries a registry refusal; show the transient notice only when
-      // the state holds none (a plug rule refused before any call).
-      if (!cause?.onboarding?.failure)
+    onError: async (e) => {
+      // care_abdm_be stores a registry refusal on the onboarding (`last_error`) and answers the
+      // error alone: read the state back, and show the transient notice only when it holds none
+      // (a rule refused before any call).
+      const fresh = await state.refetch();
+      if (!fresh.data?.onboarding?.failure)
         setError(noticeFromError(e, t("abdm_hfr_step_failed")));
     },
   });
@@ -466,6 +499,35 @@ export default function HfrOnboardingWizard({
           loading={state.isLoading}
           onSession={() => qc.invalidateQueries({ queryKey: key })}
         >
+          {prefill.data &&
+            !onboarding?.trackingId &&
+            ((prefill.data.missing?.length ?? 0) > 0 ||
+              (prefill.data.notes?.length ?? 0) > 0) && (
+              <Alert variant="info">
+                <AlertDescription className="grid gap-1 text-xs">
+                  <span className="font-medium">
+                    {t("abdm_reg_prefill_title")}
+                  </span>
+                  {(prefill.data.missing?.length ?? 0) > 0 && (
+                    <span>
+                      {t("abdm_reg_prefill_missing")}:{" "}
+                      <span className="font-mono">
+                        {prefill.data.missing!.join(", ")}
+                      </span>
+                    </span>
+                  )}
+                  {(prefill.data.review?.length ?? 0) > 0 && (
+                    <span>
+                      {t("abdm_reg_prefill_review")}:{" "}
+                      <span className="font-mono">
+                        {prefill.data.review!.join(", ")}
+                      </span>
+                    </span>
+                  )}
+                  {prefill.data.notes?.map((n) => <span key={n}>{n}</span>)}
+                </AlertDescription>
+              </Alert>
+            )}
           <ol className="grid gap-1 text-sm sm:grid-cols-5">
             {STEPS.map((s, i) => {
               const done = onboarding

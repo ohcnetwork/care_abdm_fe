@@ -17,12 +17,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useTranslation } from "@/hooks/use-translation";
-import careApi, {
-  type AbdmBridgeState,
-  type AbdmFacilityConfig,
-  type AbdmFacilityConfigUpdate,
-  type FacilityBridgeActionResponse,
-} from "@/lib/careApi";
+import { facilityStatus } from "@/components/abdm/nhpr-shared";
+import careApi, { type AbdmFacilityConfigUpdate } from "@/lib/careApi";
+import {
+  type RegistryFacilityConfig,
+  saveCounters,
+} from "@/lib/api/registry";
 import { mutate, query } from "@/lib/request";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { QrCode, X } from "lucide-react";
@@ -46,7 +46,7 @@ import { useEffect, useMemo, useState } from "react";
  * closes. The slot now only links here.
  */
 
-const blankConfig: AbdmFacilityConfig = {
+const blankConfig: RegistryFacilityConfig = {
   facility_id: "",
   facility_name: "",
   hip_name: "",
@@ -58,22 +58,59 @@ const HIP_NAME_RE = /^[A-Za-z0-9 ]{1,15}$/;
 const editableConfigKeys = ["hip_name", "counters"] as const;
 
 /**
- * The docs say only that the counter QR code holds a URL with the HIP ID and a
- * context (docs/findings.md). The deployment gives the format through
- * ABDM_SHARE_QR_URL_TEMPLATE; the page fills {hip_id} and {context}.
+ * 1 counter's Scan and Share QR: care_abdm_be builds the PHR app URL from the facility's HIP
+ * service id and the counter code (`identity/abha/counter_qr/`), so there is no template here.
  */
-function shareQrUrl(
-  template: string | undefined,
-  hipId: string,
-  context: string,
-): string | undefined {
-  if (!template || !hipId || !context) return undefined;
-  return template
-    .replace("{hip_id}", encodeURIComponent(hipId))
-    .replace("{context}", encodeURIComponent(context));
+function CounterQr({
+  facilityId,
+  hipId,
+  counter,
+}: {
+  facilityId: string;
+  hipId: string;
+  counter: string;
+}) {
+  const { t } = useTranslation();
+  const qr = useQuery({
+    queryKey: ["abdm", "facility", facilityId, "counter-qr", hipId, counter],
+    queryFn: query(careApi.counterQr, {
+      pathParams: { facilityId },
+      queryParams: { counter },
+      silent: true,
+    }),
+    enabled: Boolean(hipId),
+    staleTime: Infinity,
+    retry: false,
+  });
+  if (!hipId)
+    return (
+      <span className="text-muted-foreground text-xs">
+        {t("abdm_reg_qr_needs_hip")}
+      </span>
+    );
+  if (qr.isLoading) return <Skeleton className="size-40" />;
+  if (!qr.data?.url)
+    return (
+      <span className="text-muted-foreground text-xs">
+        {t("abdm_qr_unavailable")}
+      </span>
+    );
+  return (
+    <>
+      <QRCodeSVG
+        value={qr.data.url}
+        size={160}
+        marginSize={1}
+        className="rounded bg-white p-1"
+      />
+      <span className="text-muted-foreground w-full truncate text-center font-mono text-[10px]">
+        {qr.data.url}
+      </span>
+    </>
+  );
 }
 
-function editablePayload(config: AbdmFacilityConfig): AbdmFacilityConfigUpdate {
+function editablePayload(config: RegistryFacilityConfig): AbdmFacilityConfigUpdate {
   return { hip_name: config.hip_name, counters: config.counters };
 }
 
@@ -105,7 +142,7 @@ export default function AbdmFacilitySetupPage({
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const [config, setConfig] = useState<AbdmFacilityConfig>(blankConfig);
+  const [config, setConfig] = useState<RegistryFacilityConfig>(blankConfig);
   const [actionError, setActionError] = useState<string>();
 
   const facility = useQuery({
@@ -116,12 +153,7 @@ export default function AbdmFacilitySetupPage({
     }),
     retry: false,
   });
-  const gateway = useQuery({
-    queryKey: ["abdm", "gateway-status"],
-    queryFn: query(careApi.gatewayStatus, { silent: true }),
-    retry: false,
-  });
-  const settings = useQuery<AbdmFacilityConfig>({
+  const settings = useQuery<RegistryFacilityConfig>({
     queryKey: ["abdm", "facility", facilityId],
     queryFn: query(careApi.facilityAbdm, {
       pathParams: { facilityId },
@@ -134,29 +166,38 @@ export default function AbdmFacilitySetupPage({
     if (settings.data) setConfig({ ...blankConfig, ...settings.data });
   }, [settings.data]);
 
-  const applyResult = (data: AbdmFacilityConfig) => {
+  const applyResult = (data: RegistryFacilityConfig) => {
     setConfig({ ...blankConfig, ...data });
     qc.setQueryData(["abdm", "facility", facilityId], data);
   };
 
   const save = useMutation<
-    AbdmFacilityConfig,
+    RegistryFacilityConfig,
     unknown,
     AbdmFacilityConfigUpdate
   >({
-    mutationFn: mutate(careApi.updateFacilityAbdm, {
-      pathParams: { facilityId },
-      silent: true,
-    }),
+    // Counters live in this browser; only a changed HIP name of a linked facility goes to
+    // care_abdm_be (`hrp/add_update/` registers the services again under the new name).
+    mutationFn: async (body) => {
+      const current = settings.data ?? blankConfig;
+      if (current.facility_id && body.hip_name !== current.hip_name) {
+        return mutate(careApi.updateFacilityAbdm, {
+          pathParams: { facilityId },
+          silent: true,
+        })(body);
+      }
+      saveCounters(facilityId, body.counters);
+      return { ...current, counters: body.counters };
+    },
     onMutate: () => setActionError(undefined),
     onSuccess: applyResult,
     onError: (error) =>
       setActionError(errorMessage(error, t("abdm_facility_save_failed"))),
   });
   const hrp = useMutation<
-    FacilityBridgeActionResponse,
+    { config: RegistryFacilityConfig },
     unknown,
-    Record<string, never>
+    { is_hip?: boolean; is_hiu?: boolean }
   >({
     mutationFn: mutate(careApi.registerHrpService, {
       pathParams: { facilityId },
@@ -168,11 +209,6 @@ export default function AbdmFacilitySetupPage({
       setActionError(errorMessage(error, t("abdm_hrp_register_failed"))),
   });
 
-  const bridge = useQuery<AbdmBridgeState>({
-    queryKey: ["abdm", "bridge"],
-    queryFn: query(careApi.bridge, { silent: true }),
-    retry: false,
-  });
 
   const saved = settings.data;
   const dirty = useMemo(() => {
@@ -196,22 +232,12 @@ export default function AbdmFacilitySetupPage({
     update({ counters: [...config.counters, newCounter] });
     setNewCounter("");
   };
-  // The QR carries the HIP ID the gateway routes on: the service id it issued, once known.
-  const qrHipId = config.hip_id || config.facility_id;
-  const qrTemplate = settings.data?.share_qr_url_template;
-  const update = (next: Partial<AbdmFacilityConfig>) =>
+  // The QR carries the HIP service id the gateway issued; there is none before registration.
+  const qrHipId = config.hip_id ?? "";
+  const update = (next: Partial<RegistryFacilityConfig>) =>
     setConfig((current) => ({ ...current, ...next }));
 
-  const gatewayVariant = gateway.isLoading
-    ? "neutral"
-    : gateway.data?.ok
-      ? "success"
-      : "destructive";
-  const gatewayLabel = gateway.isLoading
-    ? t("abdm_gateway_checking")
-    : gateway.isError || !gateway.data?.ok
-      ? t("abdm_gateway_unreachable")
-      : t("abdm_gateway_connected");
+  const status = facilityStatus(settings, t);
 
   return (
     <PluginComponent>
@@ -230,8 +256,8 @@ export default function AbdmFacilitySetupPage({
               </p>
             ) : null}
           </div>
-          <Badge variant={gatewayVariant} size="lg">
-            {gatewayLabel}
+          <Badge variant={status.variant} size="lg">
+            {status.label}
           </Badge>
         </div>
 
@@ -280,10 +306,9 @@ export default function AbdmFacilitySetupPage({
                 hipNameHelp={labelHelp("hip_name", t)}
                 dirty={dirty}
                 busy={busy}
-                bridge={bridge.data}
                 onChange={update}
                 onLinked={applyResult}
-                onRegisterServices={() => hrp.mutate({})}
+                onRegisterServices={(roles) => hrp.mutate(roles ?? {})}
               />
 
               <Card>
@@ -329,13 +354,9 @@ export default function AbdmFacilitySetupPage({
                       {t("abdm_counter_code_help")}
                     </p>
                   </div>
-                  {!qrTemplate && (
-                    <Alert variant="warning">
-                      <AlertDescription>
-                        {t("abdm_share_qr_template_missing")}
-                      </AlertDescription>
-                    </Alert>
-                  )}
+                  <p className="text-muted-foreground text-xs">
+                    {t("abdm_reg_counters_local")}
+                  </p>
                   {config.counters.length === 0 ? (
                     <p className="text-muted-foreground text-sm">
                       {t("abdm_no_counters")}
@@ -343,7 +364,6 @@ export default function AbdmFacilitySetupPage({
                   ) : (
                     <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                       {config.counters.map((code) => {
-                        const url = shareQrUrl(qrTemplate, qrHipId, code);
                         return (
                           <li
                             key={code}
@@ -369,25 +389,11 @@ export default function AbdmFacilitySetupPage({
                                 <X className="size-4" />
                               </Button>
                             </div>
-                            {url ? (
-                              <>
-                                <QRCodeSVG
-                                  value={url}
-                                  size={160}
-                                  marginSize={1}
-                                  className="rounded bg-white p-1"
-                                />
-                                <span className="text-muted-foreground w-full truncate text-center font-mono text-[10px]">
-                                  {url}
-                                </span>
-                              </>
-                            ) : (
-                              <span className="text-muted-foreground text-xs">
-                                {qrHipId
-                                  ? t("abdm_qr_unavailable")
-                                  : t("abdm_qr_needs_hip_id")}
-                              </span>
-                            )}
+                            <CounterQr
+                              facilityId={facilityId}
+                              hipId={qrHipId}
+                              counter={code}
+                            />
                           </li>
                         );
                       })}

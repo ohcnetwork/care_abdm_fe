@@ -10,7 +10,8 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { useTranslation } from "@/hooks/use-translation";
-import careApi, { type AbdmHfrState, type AbdmHprState } from "@/lib/careApi";
+import careApi from "@/lib/careApi";
+import type { HfrState, HprState } from "@/lib/api/registry";
 import { query } from "@/lib/request";
 import { cn } from "@/lib/utils";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -37,13 +38,13 @@ import { useState } from "react";
  */
 
 /** The 4 values the gate reads, as `hfr_state` publishes them (`nhpr/facility.py:366-372`). */
-export type HprGateSession = AbdmHfrState["hprSession"];
+export type HprGateSession = HfrState["hprSession"];
 
 export type HprGateBlock = "no_profile" | "inactive" | "not_manager";
 
 /** The `users/me/abdm/hpr` shape (`nhpr/professional.py:686-698`) as the gate's 4 values. */
 export function gateSessionFromHprState(
-  state: AbdmHprState | undefined,
+  state: HprState | undefined,
 ): HprGateSession | undefined {
   if (!state) return undefined;
   return {
@@ -94,7 +95,7 @@ export default function HprGate({
   const block = hprGateBlock(session);
 
   // Only for the login dialog's resumable transaction; the gate's verdict comes from `session`.
-  const hpr = useQuery<AbdmHprState>({
+  const hpr = useQuery<HprState>({
     queryKey: hprQueryKey,
     queryFn: query(careApi.hprState, { silent: true }),
     enabled: block === "inactive" || block === "no_profile",

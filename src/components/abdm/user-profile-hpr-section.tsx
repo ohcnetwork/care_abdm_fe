@@ -47,24 +47,39 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { OtpField } from "@/components/abdm/otp-field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useTranslation } from "@/hooks/use-translation";
-import careApi, { type AbdmHprState } from "@/lib/careApi";
-import { mutate, query } from "@/lib/request";
+import careApi from "@/lib/careApi";
+import {
+  type BeProfessional,
+  type BeRegistrySession,
+  HPR_CARD_PATH,
+  type HprState,
+  formatHprNumber,
+} from "@/lib/api/registry";
+import { activeFacility } from "@/lib/facility";
+import { getHeaders, mutate, query } from "@/lib/request";
 import { cn } from "@/lib/utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  BadgeCheck,
   FileText,
   IdCard,
+  KeyRound,
+  Link2,
   Loader2,
   LogIn,
   LogOut,
   MoreHorizontal,
   RefreshCw,
+  ShieldCheck,
   Unlink,
   Upload,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 /**
  * Slot: `UserProfileSections` (care_fe pluginTypes.ts:141-146), mounted on the user profile summary
@@ -76,10 +91,15 @@ import { useState } from "react";
  *
  * The section stays a summary card, so the profile page keeps its height. Every long flow — create
  * an HPR ID, register or update the professional profile, the documents — opens in a sheet.
- * The HPR API reads the caller (`users/me/...`), so another person's profile shows nothing.
+ * The HPR calls act for the caller (care_abdm_be `HprRef` with no facility). On another person's
+ * profile inside a facility, a facility admin sees that person's linked HPR ID instead and can link
+ * or unlink one (`professional/?user=`), which care_abdm_be allows with the ABDM manage permission.
+ *
+ * care_abdm_be extras, in the same card language: link by HPR ID alone (no login), the HPR ID card,
+ * and "Account and security" (account details, change password, contact mobile and email checks).
  */
 
-type Sheets = "create" | "profile" | "documents" | null;
+type Sheets = "create" | "profile" | "documents" | "card" | "account" | null;
 
 /** `camelCase` or `snake_case` from the registry, as words a reader knows. */
 function humanise(key: string) {
@@ -142,10 +162,11 @@ function RegistryFacts({
 }
 
 export default function AbdmUserProfileSection({
+  user,
   isOwnProfile,
   className,
 }: {
-  user?: { username: string };
+  user?: { id?: string; username: string };
   isOwnProfile: boolean;
   className?: string;
 }) {
@@ -154,14 +175,15 @@ export default function AbdmUserProfileSection({
   const [sheet, setSheet] = useState<Sheets>(null);
   const [loginOpen, setLoginOpen] = useState(false);
   const [error, setError] = useState<string>();
+  const [linkOpen, setLinkOpen] = useState(false);
 
-  const state = useQuery<AbdmHprState>({
+  const state = useQuery<HprState>({
     queryKey: hprQueryKey,
     queryFn: query(careApi.hprState, { silent: true }),
     enabled: isOwnProfile,
     retry: false,
   });
-  const session = useMutation<AbdmHprState, unknown, "logout" | "unlink">({
+  const session = useMutation<HprState, unknown, "logout" | "unlink">({
     mutationFn: (action) =>
       mutate(careApi.hprSessionAction, {
         pathParams: { action },
@@ -192,8 +214,11 @@ export default function AbdmUserProfileSection({
     isOwnProfile && Boolean(profile?.categoryCode),
   );
 
-  // The HPR API answers for the caller only, so another person's profile carries no section.
-  if (!isOwnProfile) return null;
+  // Another person's profile: their linked HPR ID, for a facility admin, inside a facility only.
+  if (!isOwnProfile)
+    return user?.id ? (
+      <MemberHprSection userId={user.id} className={className} />
+    ) : null;
 
   const busy = session.isPending || info.isPending;
   const active = Boolean(data?.session.active);
@@ -271,7 +296,21 @@ export default function AbdmUserProfileSection({
                     {t(`abdm_hpid_status_${data.transaction.status}`)}
                   </Badge>
                 )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="ml-auto"
+                  onClick={() => setLinkOpen((o) => !o)}
+                >
+                  <Link2 className="size-4" /> {t("abdm_reg_link_by_id")}
+                </Button>
               </CardFooter>
+              {linkOpen && (
+                <CardContent className="border-t pt-4">
+                  <LinkByIdForm onLinked={() => setLinkOpen(false)} />
+                </CardContent>
+              )}
             </Card>
           )}
 
@@ -291,6 +330,12 @@ export default function AbdmUserProfileSection({
                   <span className="text-base font-semibold break-all text-white">
                     {profile.name || profile.hprId}
                   </span>
+                  {profile.verified && (
+                    <BadgeCheck
+                      className="size-4 shrink-0 text-white"
+                      aria-label={t("abdm_reg_verified")}
+                    />
+                  )}
                   <Badge
                     variant={active ? "success" : "neutral"}
                     size="sm"
@@ -399,6 +444,18 @@ export default function AbdmUserProfileSection({
                       onClick={() => info.mutate()}
                     >
                       <RefreshCw /> {t("abdm_hpr_refresh_info")}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      disabled={!active}
+                      onClick={() => setSheet("card")}
+                    >
+                      <IdCard /> {t("abdm_reg_hpr_card")}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      disabled={!active}
+                      onClick={() => setSheet("account")}
+                    >
+                      <ShieldCheck /> {t("abdm_reg_account_security")}
                     </DropdownMenuItem>
                     {active && (
                       <DropdownMenuItem
@@ -529,11 +586,516 @@ export default function AbdmUserProfileSection({
           </SheetContent>
         </Sheet>
 
+        <Sheet
+          open={sheet === "card"}
+          onOpenChange={(open) => setSheet(open ? "card" : null)}
+        >
+          <SheetContent size="md">
+            <SheetHeader>
+              <SheetTitle>{t("abdm_reg_hpr_card")}</SheetTitle>
+              <SheetDescription>{t("abdm_reg_hpr_card_intro")}</SheetDescription>
+            </SheetHeader>
+            <SheetBody>{sheet === "card" && <HprCardImage />}</SheetBody>
+          </SheetContent>
+        </Sheet>
+
+        <Sheet
+          open={sheet === "account"}
+          onOpenChange={(open) => setSheet(open ? "account" : null)}
+        >
+          <SheetContent size="lg">
+            <SheetHeader>
+              <SheetTitle>{t("abdm_reg_account_security")}</SheetTitle>
+              <SheetDescription>
+                {t("abdm_reg_account_security_intro")}
+              </SheetDescription>
+            </SheetHeader>
+            <SheetBody>{sheet === "account" && <AccountSecurity />}</SheetBody>
+          </SheetContent>
+        </Sheet>
+
         <HprLoginDialog
           open={loginOpen}
           onOpenChange={setLoginOpen}
           pendingLogin={data?.pendingLogin ?? null}
         />
+      </section>
+    </PluginComponent>
+  );
+}
+
+/** Link an HPR ID without logging in: care_abdm_be checks it with HPR search (`professional/link/`). */
+function LinkByIdForm({
+  userId,
+  onLinked,
+}: {
+  userId?: string;
+  onLinked: (p: BeProfessional) => void;
+}) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const [hprId, setHprId] = useState("");
+  const [error, setError] = useState<string>();
+  const link = useMutation({
+    mutationFn: () =>
+      mutate(careApi.hprLinkId, { silent: true })({
+        hpr_id: hprId.trim(),
+        user: userId,
+      }),
+    onMutate: () => setError(undefined),
+    onSuccess: (p) => {
+      qc.invalidateQueries({ queryKey: userId ? ["abdm", "member-hpr", userId] : hprQueryKey });
+      onLinked(p);
+    },
+    onError: (e) => setError(errorMessage(e, t("abdm_reg_link_failed"))),
+  });
+  return (
+    <div className="grid gap-2 text-sm">
+      <Label htmlFor={`abdm-link-hpr-${userId ?? "me"}`}>{t("abdm_hpr_id")}</Label>
+      <div className="flex gap-2">
+        <Input
+          id={`abdm-link-hpr-${userId ?? "me"}`}
+          placeholder="71-1234-5678-9012"
+          value={hprId}
+          onChange={(e) => setHprId(e.target.value)}
+        />
+        <Button
+          type="button"
+          size="sm"
+          className="h-12 shrink-0 md:h-10"
+          disabled={link.isPending || hprId.trim().length < 3}
+          onClick={() => link.mutate()}
+        >
+          {link.isPending ? (
+            <Loader2 className="size-4 animate-spin" />
+          ) : (
+            <Link2 className="size-4" />
+          )}
+          {t("abdm_reg_link")}
+        </Button>
+      </div>
+      <p className="text-muted-foreground text-xs">{t("abdm_reg_link_by_id_help")}</p>
+      {error && <span className="text-destructive text-xs">{error}</span>}
+    </div>
+  );
+}
+
+/** The HPR ID card (`hpr/profile/card/`, a PNG), fetched with the CARE token. */
+function HprCardImage() {
+  const { t } = useTranslation();
+  const [src, setSrc] = useState<string>();
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    let url: string | undefined;
+    const ctrl = new AbortController();
+    fetch(new URL(HPR_CARD_PATH, window.CARE_API_URL), {
+      headers: getHeaders(),
+      signal: ctrl.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}));
+          throw new Error(body.errors?.[0]?.msg ?? `HTTP ${res.status}`);
+        }
+        url = URL.createObjectURL(await res.blob());
+        setSrc(url);
+      })
+      .catch((e) => e.name !== "AbortError" && setError(String(e.message)));
+    return () => {
+      ctrl.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, []);
+  if (error)
+    return (
+      <Alert variant="destructive">
+        <AlertDescription>
+          {t("abdm_reg_hpr_card_failed")} {error}
+        </AlertDescription>
+      </Alert>
+    );
+  if (!src) return <Skeleton className="aspect-[1.6] w-full rounded-xl" />;
+  return (
+    <div className="grid gap-3">
+      <img src={src} alt={t("abdm_reg_hpr_card")} className="w-full rounded-xl border" />
+      <a
+        href={src}
+        download="hpr-card.png"
+        className="text-primary text-sm underline-offset-4 hover:underline"
+      >
+        {t("abdm_reg_download")}
+      </a>
+    </div>
+  );
+}
+
+/**
+ * "Account and security": the masked account HPR holds (`hpr/profile/account/`), a password change,
+ * and the official mobile and email checks (`hpr/contact/`). Each block reports on its own.
+ */
+function AccountSecurity() {
+  const { t } = useTranslation();
+  const account = useQuery({
+    queryKey: ["abdm", "me", "hpr", "account"],
+    queryFn: query(careApi.hprAccount, { silent: true }),
+    retry: false,
+  });
+  return (
+    <div className="grid gap-6 text-sm">
+      <section className="grid gap-2">
+        <h3 className="font-medium">{t("abdm_reg_account")}</h3>
+        {account.isLoading && <Skeleton className="h-24 w-full rounded-md" />}
+        {account.isError && (
+          <Alert variant="warning">
+            <AlertDescription>
+              {errorMessage(account.error, t("abdm_reg_account_failed"))}
+            </AlertDescription>
+          </Alert>
+        )}
+        {account.data && <RegistryFacts data={account.data} />}
+      </section>
+      <ChangePassword />
+      <ContactMobile />
+      <ContactEmail />
+    </div>
+  );
+}
+
+function Block({
+  title,
+  help,
+  children,
+}: {
+  title: string;
+  help: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="grid gap-3 rounded-lg border p-4">
+      <div className="grid gap-0.5">
+        <h3 className="font-medium">{title}</h3>
+        <p className="text-muted-foreground text-xs">{help}</p>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function Outcome({ ok, error }: { ok?: string; error?: string }) {
+  if (error) return <span className="text-destructive text-xs">{error}</span>;
+  if (ok) return <span className="text-xs text-green-800">{ok}</span>;
+  return null;
+}
+
+function ChangePassword() {
+  const { t } = useTranslation();
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [ok, setOk] = useState<string>();
+  const [error, setError] = useState<string>();
+  const change = useMutation({
+    mutationFn: () =>
+      mutate(careApi.hprChangePassword, { silent: true })({
+        old_password: current,
+        new_password: next,
+      }),
+    onMutate: () => {
+      setOk(undefined);
+      setError(undefined);
+    },
+    onSuccess: () => {
+      setCurrent("");
+      setNext("");
+      setOk(t("abdm_reg_password_changed"));
+    },
+    onError: (e) => setError(errorMessage(e, t("abdm_reg_password_failed"))),
+  });
+  return (
+    <Block title={t("abdm_reg_change_password")} help={t("abdm_reg_password_rule")}>
+      <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+        <Input
+          type="password"
+          autoComplete="current-password"
+          aria-label={t("abdm_reg_current_password")}
+          placeholder={t("abdm_reg_current_password")}
+          value={current}
+          onChange={(e) => setCurrent(e.target.value)}
+        />
+        <Input
+          type="password"
+          autoComplete="new-password"
+          aria-label={t("abdm_reg_new_password")}
+          placeholder={t("abdm_reg_new_password")}
+          value={next}
+          onChange={(e) => setNext(e.target.value)}
+        />
+        <Button
+          type="button"
+          size="sm"
+          className="h-12 md:h-10"
+          disabled={change.isPending || !current || next.length < 8}
+          onClick={() => change.mutate()}
+        >
+          <KeyRound className="size-4" /> {t("abdm_reg_change")}
+        </Button>
+      </div>
+      <Outcome ok={ok} error={error} />
+    </Block>
+  );
+}
+
+function ContactMobile() {
+  const { t } = useTranslation();
+  const [mobile, setMobile] = useState("");
+  const [session, setSession] = useState<BeRegistrySession | null>(null);
+  const [otp, setOtp] = useState("");
+  const [ok, setOk] = useState<string>();
+  const [error, setError] = useState<string>();
+  const send = useMutation({
+    mutationFn: (again: boolean) =>
+      mutate(careApi.hprContactMobileOtp, { silent: true })({ mobile, again }),
+    onMutate: () => {
+      setOk(undefined);
+      setError(undefined);
+    },
+    onSuccess: setSession,
+    onError: (e) => setError(errorMessage(e, t("abdm_reg_contact_failed"))),
+  });
+  const verify = useMutation({
+    mutationFn: () =>
+      mutate(careApi.hprContactVerifyMobile, { silent: true })({
+        session: session?.id ?? "",
+        otp,
+      }),
+    onMutate: () => setError(undefined),
+    onSuccess: () => {
+      setSession(null);
+      setOtp("");
+      setOk(t("abdm_reg_contact_mobile_done"));
+    },
+    onError: (e) => setError(errorMessage(e, t("abdm_reg_contact_failed"))),
+  });
+  const busy = send.isPending || verify.isPending;
+  return (
+    <Block title={t("abdm_reg_contact_mobile")} help={t("abdm_reg_contact_mobile_help")}>
+      <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
+        <Input
+          inputMode="numeric"
+          maxLength={10}
+          aria-label={t("abdm_reg_mobile")}
+          placeholder={t("abdm_reg_mobile")}
+          value={mobile}
+          onChange={(e) => setMobile(e.target.value.replace(/\D/g, ""))}
+        />
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="h-12 md:h-10"
+          disabled={busy || mobile.length !== 10}
+          onClick={() => send.mutate(Boolean(session))}
+        >
+          {session ? t("abdm_reg_otp_resend") : t("abdm_send_otp")}
+        </Button>
+      </div>
+      {session && (
+        <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
+          <OtpField
+            value={otp}
+            onChange={setOtp}
+            containerClassName="justify-start"
+            onEnter={() => otp.length >= 4 && verify.mutate()}
+          />
+          <Button
+            type="button"
+            size="sm"
+            className="h-12 md:h-10"
+            disabled={busy || otp.length < 4}
+            onClick={() => verify.mutate()}
+          >
+            {t("abdm_verify")}
+          </Button>
+        </div>
+      )}
+      <Outcome ok={ok} error={error} />
+    </Block>
+  );
+}
+
+function ContactEmail() {
+  const { t } = useTranslation();
+  const [email, setEmail] = useState("");
+  const [sent, setSent] = useState(false);
+  const [otp, setOtp] = useState("");
+  const [ok, setOk] = useState<string>();
+  const [error, setError] = useState<string>();
+  const send = useMutation({
+    mutationFn: (again: boolean) =>
+      mutate(careApi.hprContactEmail, { silent: true })({ email, again }),
+    onMutate: () => {
+      setOk(undefined);
+      setError(undefined);
+    },
+    onSuccess: () => setSent(true),
+    onError: (e) => setError(errorMessage(e, t("abdm_reg_contact_failed"))),
+  });
+  const verify = useMutation({
+    mutationFn: () =>
+      mutate(careApi.hprContactVerifyEmail, { silent: true })({ email, otp }),
+    onMutate: () => setError(undefined),
+    onSuccess: () => {
+      setSent(false);
+      setOtp("");
+      setOk(t("abdm_reg_contact_email_done"));
+    },
+    onError: (e) => setError(errorMessage(e, t("abdm_reg_contact_failed"))),
+  });
+  const busy = send.isPending || verify.isPending;
+  const valid = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email);
+  return (
+    <Block title={t("abdm_reg_contact_email")} help={t("abdm_reg_contact_email_help")}>
+      <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
+        <Input
+          type="email"
+          aria-label={t("abdm_reg_email")}
+          placeholder={t("abdm_reg_email")}
+          value={email}
+          onChange={(e) => setEmail(e.target.value.trim())}
+        />
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="h-12 md:h-10"
+          disabled={busy || !valid}
+          onClick={() => send.mutate(sent)}
+        >
+          {sent ? t("abdm_reg_otp_resend") : t("abdm_send_otp")}
+        </Button>
+      </div>
+      {sent && (
+        <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
+          <OtpField
+            value={otp}
+            onChange={setOtp}
+            containerClassName="justify-start"
+            onEnter={() => otp.length >= 4 && verify.mutate()}
+          />
+          <Button
+            type="button"
+            size="sm"
+            className="h-12 md:h-10"
+            disabled={busy || otp.length < 4}
+            onClick={() => verify.mutate()}
+          >
+            {t("abdm_verify")}
+          </Button>
+        </div>
+      )}
+      <Outcome ok={ok} error={error} />
+    </Block>
+  );
+}
+
+/**
+ * Another member's HPR ID, on their profile inside a facility. care_abdm_be answers it only to a
+ * facility admin (ABDM manage permission); for anyone else the section stays away.
+ */
+function MemberHprSection({
+  userId,
+  className,
+}: {
+  userId: string;
+  className?: string;
+}) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  // The URL's facility only: a remembered one would act with a facility this page is not about.
+  const facility = /\/facility\/([0-9a-f-]{36})(?:\/|$)/i.exec(
+    window.location.pathname,
+  )?.[1];
+  const key = ["abdm", "member-hpr", userId];
+  const record = useQuery<BeProfessional | null>({
+    queryKey: key,
+    queryFn: query(careApi.professionalFor, {
+      pathParams: { user: userId },
+      queryParams: { facility: facility ?? activeFacility() ?? "" },
+      silent: true,
+    }),
+    enabled: Boolean(facility),
+    retry: false,
+  });
+  const [error, setError] = useState<string>();
+  const unlink = useMutation({
+    mutationFn: () =>
+      mutate(careApi.professionalUnlinkFor, { silent: true })({ user: userId }),
+    onMutate: () => setError(undefined),
+    onSuccess: () => qc.setQueryData(key, null),
+    onError: (e) => setError(errorMessage(e, t("abdm_hpr_action_failed"))),
+  });
+  if (!facility || record.isLoading || record.isError) return null;
+  const p = record.data;
+  return (
+    <PluginComponent>
+      <section className={cn("flex flex-col gap-5 sm:flex-row", className)}>
+        <div className="sm:w-1/4">
+          <div className="my-1 text-sm leading-5">
+            <p className="mb-2 font-semibold">{t("abdm_reg_member_title")}</p>
+            <p className="text-muted-foreground">{t("abdm_reg_member_intro")}</p>
+          </div>
+        </div>
+        <div className="grid gap-3 sm:w-3/4">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <IdCard className="text-muted-foreground size-4" />
+                {p ? p.name || p.hpr_address : t("abdm_reg_member_none")}
+                {p?.verified && (
+                  <Badge variant="success" size="sm" className="ml-auto">
+                    {t("abdm_reg_verified")}
+                  </Badge>
+                )}
+              </CardTitle>
+              {p && (
+                <CardDescription className="font-mono">
+                  {[p.hpr_address, formatHprNumber(p.hpr_id)]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </CardDescription>
+              )}
+            </CardHeader>
+            <CardContent className="grid gap-2">
+              {p ? (
+                <p className="text-muted-foreground text-xs">
+                  {t(`abdm_hpr_source_${p.source || "linked"}`)}
+                </p>
+              ) : (
+                <LinkByIdForm
+                  userId={userId}
+                  onLinked={(next) => qc.setQueryData(key, next)}
+                />
+              )}
+              {error && <span className="text-destructive text-xs">{error}</span>}
+            </CardContent>
+            {p && (
+              <CardFooter className="border-t">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="ml-auto"
+                  disabled={unlink.isPending}
+                  onClick={() =>
+                    window.confirm(t("abdm_reg_member_unlink_confirm")) &&
+                    unlink.mutate()
+                  }
+                >
+                  <Unlink className="size-4" /> {t("abdm_hpr_unlink")}
+                </Button>
+              </CardFooter>
+            )}
+          </Card>
+        </div>
       </section>
     </PluginComponent>
   );
