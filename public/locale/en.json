@@ -1608,5 +1608,10 @@
   "abdm_reg_sync_failed": "Could not read the services from the gateway.",
   "abdm_reg_sync_help": "Read the service IDs from the gateway again, including a registration made elsewhere.",
   "abdm_reg_use_this_id": "Use this ID",
-  "abdm_reg_verified": "Verified with HPR"
+  "abdm_reg_verified": "Verified with HPR",
+  "abdm_dev_check_id_settings": "Settings",
+  "abdm_dev_check_id_bridge_services": "Bridge services",
+  "abdm_dev_check_id_callback_signing_keys": "Callback signing keys",
+  "abdm_dev_check_id_registered_facilities": "Registered facilities",
+  "abdm_dev_check_id_facility": "This facility"
 }
