@@ -16,7 +16,12 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import AltEnrolPanel, {
+  type EnrolMethod,
+  EnrolMethodPicker,
+} from "@/components/abdm/abha-alt-enrol";
 import { OtpField, ResendTimer } from "@/components/abdm/otp-field";
+import { type BeAbhaSession, toProfile } from "@/lib/api/identity";
 import { useTranslation } from "@/hooks/use-translation";
 import careApi, {
   type AbdmRelayError,
@@ -40,7 +45,7 @@ import {
   Fingerprint,
   Smartphone,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 /**
  * One dialog, two journeys from the docs' M1 milestone page:
@@ -208,6 +213,9 @@ export default function AbhaWizard({
   const [createStep, setCreateStep] = useState<CreateStep>("aadhaar");
   const [aadhaar, setAadhaar] = useState("");
   const [consent, setConsent] = useState(false);
+  /** care_abdm_be: Aadhaar OTP, face, fingerprint, iris or demographic details. */
+  const [method, setMethod] = useState<EnrolMethod>("otp");
+  const [altBusy, setAltBusy] = useState(false);
   const [mobile, setMobile] = useState(defaultMobile);
   const [otp, setOtp] = useState("");
   const [txnId, setTxnId] = useState("");
@@ -242,6 +250,8 @@ export default function AbhaWizard({
     setOtpSystem(defaultOtpSystem(initialHint));
     setAadhaar("");
     setConsent(false);
+    setMethod("otp");
+    setAltBusy(false);
     setMobile(defaultMobile);
     setOtp("");
     setTxnId("");
@@ -315,20 +325,35 @@ export default function AbhaWizard({
   >({
     mutationFn: mutate(careApi.enrolByAadhaar, { silent: true }),
     onMutate: () => clearError(),
-    onSuccess: (res) => {
-      setProfile(res);
-      const id = res.txnId ?? txnId;
-      setTxnId(id);
-      setOtp("");
-      // care_abdm_be says whether the communication mobile still needs its own OTP.
-      if (res.mobileVerificationRequired) {
-        requestMobileOtp.mutate({ txn_id: id, mobile });
-      } else {
-        suggestions.mutate({ txn_id: id });
-      }
-    },
+    onSuccess: (res) => afterAbhaCreated(res),
     onError: fail(generic),
   });
+
+  /** The ABHA exists (any method): verify the mobile if ABDM asks, then choose an address. */
+  function afterAbhaCreated(res: EnrolByAadhaarResponse) {
+    setProfile(res);
+    const id = res.txnId ?? txnId;
+    setTxnId(id);
+    setOtp("");
+    // care_abdm_be says whether the communication mobile still needs its own OTP.
+    if (res.mobileVerificationRequired) {
+      requestMobileOtp.mutate({ txn_id: id, mobile });
+    } else {
+      suggestions.mutate({ txn_id: id });
+    }
+  }
+
+  const onAltCreated = (s: BeAbhaSession) =>
+    afterAbhaCreated({
+      txnId: s.id,
+      message: s.message ?? undefined,
+      ABHAProfile: s.abha ? toProfile(s.abha) : undefined,
+      mobileVerificationRequired: Boolean(s.mobile_verification_required),
+    });
+  const onAltError = useCallback((m: string | undefined) => {
+    setError(m);
+    setNoAbha(false);
+  }, []);
 
   const requestMobileOtp = useMutation<
     NonNullable<typeof careApi.requestMobileOtp.TResponse>,
@@ -488,6 +513,7 @@ export default function AbhaWizard({
     });
 
   const busy =
+    altBusy ||
     requestOtp.isPending ||
     enrol.isPending ||
     requestMobileOtp.isPending ||
@@ -656,6 +682,14 @@ export default function AbhaWizard({
         {/* ---------------- create ---------------- */}
         {mode === "create" && createStep === "aadhaar" && (
           <div className="grid gap-4">
+            <EnrolMethodPicker
+              value={method}
+              onChange={(m) => {
+                clearError();
+                setMethod(m);
+              }}
+              disabled={busy}
+            />
             <div className="grid gap-1.5">
               <Label htmlFor="abdm-aadhaar">{t("abdm_aadhaar_number")}</Label>
               <Input
@@ -707,6 +741,18 @@ export default function AbhaWizard({
                 {t("abdm_consent_note")}
               </span>
             </label>
+            {method !== "otp" && (
+              <AltEnrolPanel
+                method={method}
+                aadhaar={aadhaar}
+                mobile={mobile}
+                consent={consent}
+                ready={aadhaar.length === 12 && mobileValid && consent}
+                onCreated={onAltCreated}
+                onError={onAltError}
+                onBusy={setAltBusy}
+              />
+            )}
           </div>
         )}
 
@@ -1009,19 +1055,21 @@ export default function AbhaWizard({
         )}
 
         <DialogFooter>
-          {mode === "create" && createStep === "aadhaar" && (
-            <Button
-              type="button"
-              disabled={
-                busy || aadhaar.length !== 12 || !mobileValid || !consent
-              }
-              onClick={() =>
-                requestOtp.mutate({ aadhaar_number: aadhaar, consent })
-              }
-            >
-              {t("abdm_send_otp")}
-            </Button>
-          )}
+          {mode === "create" &&
+            createStep === "aadhaar" &&
+            method === "otp" && (
+              <Button
+                type="button"
+                disabled={
+                  busy || aadhaar.length !== 12 || !mobileValid || !consent
+                }
+                onClick={() =>
+                  requestOtp.mutate({ aadhaar_number: aadhaar, consent })
+                }
+              >
+                {t("abdm_send_otp")}
+              </Button>
+            )}
           {mode === "create" && createStep === "otp" && (
             <Button
               type="button"

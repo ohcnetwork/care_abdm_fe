@@ -11,13 +11,24 @@ import type {
   AbdmDevTableRows,
 } from "@/lib/careApi";
 
-// TODO(care_abdm_be): still the upstream care-abdm routes; rewire to /api/care_abdm_be/.
+/**
+ * The developer explorer (exchanges, inbound callbacks, tables, readiness) has no care_abdm_be
+ * API yet: the backend keeps AbdmRequest / AbdmCallback and `manage.py abdm_readiness`, but
+ * serves none of it over HTTP. `devStatus` answers "off" without a request, so every explorer
+ * entry point (the developer page, DevFooter on patient/encounter/profile screens) stays hidden.
+ * Give these routes `prepare`s once the backend serves them.
+ */
 export const devRoutes = apiRoutes({
   // --- Developer explorer (ADR-018): read-only; ABDM_DEVELOPER_MODE=true and a Care login ---
   devStatus: {
     path: "/api/abdm/dev/status",
     method: HttpMethod.GET,
     TResponse: {} as AbdmDevStatus,
+    offline: (): AbdmDevStatus => ({
+      enabled: false,
+      setting: "care_abdm_be has no developer API",
+      redaction: "",
+    }),
   },
   devExchanges: {
     path: "/api/abdm/dev/exchanges",

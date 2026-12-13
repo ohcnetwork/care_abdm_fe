@@ -37,6 +37,8 @@ interface ApiRoute<TRequest, TResponse> {
   TRequest?: TRequest;
   TResponse: TResponse;
   prepare?: (call: PreparedCall) => PreparedCall | Promise<PreparedCall>;
+  /** Answer without a request: for screens whose backend route does not exist (yet). */
+  offline?: (call: PreparedCall) => TResponse;
 
   transform?: (data: any, call: PreparedCall) => TResponse | Promise<TResponse>;
 }
@@ -215,6 +217,9 @@ async function request<Route extends ApiRoute<unknown, unknown>>(
     query: { ...(options?.queryParams ?? {}) },
     body: options?.body,
   };
+  if (route.offline) {
+    return route.offline(call);
+  }
   if (route.prepare) {
     call = await route.prepare(call);
   }

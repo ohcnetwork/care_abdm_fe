@@ -2,7 +2,7 @@ import AbhaWizard, {
   type AbhaWizardResult,
   formatAbhaNumber,
 } from "@/components/abdm/abha-wizard";
-import ProfileShareInbox from "@/components/abdm/profile-share-inbox";
+import ScanShareDialog from "@/components/abdm/scan-share-dialog";
 import PluginComponent from "@/components/common/plugin-component";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/hooks/use-translation";
@@ -23,8 +23,8 @@ import { useState } from "react";
  * The ABHA number is never typed into Care's own search box: it is verified by
  * ABDM before we trust it, and identifiers are only written server-side.
  *
- * "Shared profiles" opens the Scan and Share inbox (profile-share-inbox.tsx):
- * profiles that people shared by scanning a counter QR code in the PHR app.
+ * "Scan & Share" opens scan-share-dialog.tsx: the patient behind a Scan & Share
+ * token (care_abdm_be queues each share as a CARE token), and the counter QR.
  */
 export default function AbdmPatientSearchActions({
   facilityId,
@@ -66,14 +66,12 @@ export default function AbdmPatientSearchActions({
         onClick={() => setInboxOpen(true)}
       >
         <QrCode />
-        {t("abdm_shared_profiles")}
+        {t("abdm_scan_share")}
       </Button>
-      <ProfileShareInbox
-        facilityId={facilityId}
+      <ScanShareDialog
         open={inboxOpen}
         onOpenChange={setInboxOpen}
         onOpenPatient={openPatient}
-        onRegister={registerTxn}
       />
       <AbhaWizard
         open={open}

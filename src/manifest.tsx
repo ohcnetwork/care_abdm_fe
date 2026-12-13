@@ -1,6 +1,5 @@
 import { type ComponentType, Suspense, lazy } from "react";
 import { rememberFacility } from "@/lib/facility";
-import { Network } from "lucide-react";
 // Static: an override renders inside the host tree with no Suspense boundary of its own.
 import AddFacilitySheetOverride from "@/components/abdm/add-facility-sheet-override";
 
@@ -42,17 +41,11 @@ function slot<P extends object>(
 const AbdmFacilitySetupPage = lazy(
   () => import("@/components/abdm/facility-setup-page"),
 );
-const AbdmAdminDashboard = lazy(
-  () => import("@/components/abdm/admin-dashboard"),
-);
 const AbdmHfrOnboardingWizard = lazy(
   () => import("@/components/abdm/hfr-onboarding-wizard"),
 );
 const AbdmAddFacilityWizard = lazy(
   () => import("@/components/abdm/add-facility-wizard"),
-);
-const AbdmDeveloperPage = lazy(
-  () => import("@/components/abdm/dev/developer-page"),
 );
 
 const manifest = {
@@ -70,13 +63,6 @@ const manifest = {
     }) => (
       <Suspense fallback={null}>
         <AbdmFacilitySetupPage facilityId={facilityId} />
-      </Suspense>
-    ),
-    // Instance level: the bridge is 1 per clientId. The host appends plug
-    // adminNavItems after its own admin links (admin-nav.tsx:104).
-    "/admin/abdm": () => (
-      <Suspense fallback={null}>
-        <AbdmAdminDashboard />
       </Suspense>
     ),
     // ADR-015 (M4). The HFR onboarding wizard stays outside the host's
@@ -97,13 +83,6 @@ const manifest = {
         <AbdmAddFacilityWizard />
       </Suspense>
     ),
-    // ADR-018: the developer explorer. An app route, so any authenticated user reaches it when
-    // ABDM_DEVELOPER_MODE=true; the page itself says so when the flag is off. `?tab=&exchange=&…`.
-    "/abdm/developer": () => (
-      <Suspense fallback={null}>
-        <AbdmDeveloperPage />
-      </Suspense>
-    ),
   },
   // ADR-016: replace the host's "Add facility" sheet with the wizard entry. Needs the host build
   // variable REACT_MFE_REGISTERED_COMPONENTS to name AddFacilitySheet (care_fe
@@ -119,13 +98,9 @@ const manifest = {
   // ADR-017: "My HPR ID" is a section of the user profile page, not a route. The host builds a
   // `userNavItems` entry into `/facility/:facilityId/users/:username/<url>` with no fallback
   // (care_fe nav-user.tsx:123-131), so outside a facility that link went to `/facility/undefined/`.
-  adminNavItems: [
-    {
-      name: "ABDM",
-      url: "/admin/abdm",
-      icon: <Network />,
-    },
-  ],
+  // The ABDM admin dashboard (bridge, callbacks, facility overview) needs instance-level
+  // endpoints care_abdm_be does not serve yet, so it is left out of the admin nav until it does.
+  adminNavItems: [] as { name: string; url: string; icon: React.ReactNode }[],
   // Host slot `encounterTabs` (EncounterShow.tsx:80,192-200). The host owns the tab label
   // `ENCOUNTER_TAB__abdm` ("ABDM Records") and the route `.../encounter/:encounterId/abdm`.
   encounterTabs: {

@@ -3,6 +3,7 @@ import AbhaWizard, {
   formatAbhaNumber,
   relayMessage,
 } from "@/components/abdm/abha-wizard";
+import AbhaAccountActions from "@/components/abdm/abha-account-actions";
 import DevFooter from "@/components/abdm/dev/dev-footer";
 import {
   HeroFact,
@@ -284,6 +285,14 @@ export function AbhaPanel({
               >
                 <CreditCard /> {t("abdm_abha_card")}
               </Button>
+              {s.id && (
+                <AbhaAccountActions
+                  patientId={patientId}
+                  status={s}
+                  canWrite={canWrite}
+                  onRelogin={() => setWizard(true)}
+                />
+              )}
             </div>
           ) : (
             canWrite &&

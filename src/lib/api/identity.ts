@@ -398,6 +398,221 @@ export const identityRoutes = apiRoutes({
   },
 });
 
+export type ScanShareTokenPatient = {
+  id: string;
+  name: string;
+  phone_number?: string;
+  gender?: string;
+  date_of_birth?: string | null;
+  year_of_birth?: number | null;
+  token: { id: string; number: number; status: string } & Record<
+    string,
+    unknown
+  >;
+};
+
+export type CounterQr = { hip_id: string; counter: string; url: string };
+
+export const scanShareRoutes = apiRoutes({
+  /** The patient behind an open Scan & Share token of today's queue. */
+  scanShareByToken: {
+    path: `${IDENTITY}/abha/fetch_by_token/`,
+    method: HttpMethod.GET,
+    TResponse: {} as ScanShareTokenPatient,
+    prepare: to(`${IDENTITY}/abha/fetch_by_token/`),
+  },
+  /** The PHR-app URL a counter QR encodes. */
+  counterQr: {
+    path: `${IDENTITY}/abha/counter_qr/`,
+    method: HttpMethod.GET,
+    TResponse: {} as CounterQr,
+    prepare: to(`${IDENTITY}/abha/counter_qr/`),
+  },
+});
+
+export type BeChildProfile = {
+  abha_number: string | null;
+  abha_address: string | null;
+  name: string;
+  gender: string;
+  date_of_birth: string | null;
+  year_of_birth: number | null;
+  kyc_verified: boolean;
+  status: string;
+};
+
+const ACCOUNT = `${IDENTITY}/abha_number/{abhaId}`;
+
+/** Changes to a linked ABHA (care_abdm_be features the upstream screens never had). */
+export const abhaAccountRoutes = apiRoutes({
+  refreshProfile: {
+    path: `${ACCOUNT}/refresh_profile/`,
+    method: HttpMethod.POST,
+    TResponse: {} as BeAbhaNumber,
+    prepare: to(`${ACCOUNT}/refresh_profile/`),
+  },
+  unlinkPatient: {
+    path: `${ACCOUNT}/unlink_patient/`,
+    method: HttpMethod.POST,
+    TResponse: {} as BeAbhaNumber,
+    prepare: to(`${ACCOUNT}/unlink_patient/`),
+  },
+  updateProfile: {
+    path: `${ACCOUNT}/update_profile/`,
+    method: HttpMethod.POST,
+    TRequest: {} as { name?: string; date_of_birth?: string; gender?: string },
+    TResponse: {} as BeAbhaNumber,
+    prepare: to(`${ACCOUNT}/update_profile/`),
+  },
+  changeMobileOtp: {
+    path: `${ACCOUNT}/request_mobile_otp/`,
+    method: HttpMethod.POST,
+    TRequest: {} as { mobile: string },
+    TResponse: {} as BeAbhaSession,
+    prepare: to(`${ACCOUNT}/request_mobile_otp/`),
+  },
+  changeMobileVerify: {
+    path: `${ACCOUNT}/verify_mobile_otp/`,
+    method: HttpMethod.POST,
+    TRequest: {} as { session: string; otp: string },
+    TResponse: {} as BeAbhaSession,
+    prepare: to(`${ACCOUNT}/verify_mobile_otp/`),
+  },
+  kycOtp: {
+    path: `${ACCOUNT}/kyc_request_otp/`,
+    method: HttpMethod.POST,
+    TResponse: {} as BeAbhaSession,
+    prepare: to(`${ACCOUNT}/kyc_request_otp/`),
+  },
+  kycVerify: {
+    path: `${ACCOUNT}/kyc_verify_otp/`,
+    method: HttpMethod.POST,
+    TRequest: {} as { session: string; otp: string },
+    TResponse: {} as BeAbhaSession,
+    prepare: to(`${ACCOUNT}/kyc_verify_otp/`),
+  },
+  children: {
+    path: `${IDENTITY}/abha/child/?parent={abhaId}`,
+    method: HttpMethod.GET,
+    TResponse: {} as { results: BeChildProfile[] },
+    prepare: (call) =>
+      to(`${IDENTITY}/abha/child/`, {
+        map: () => ({ parent: call.pathParams.abhaId }),
+      })(call),
+  },
+  createChild: {
+    path: `${IDENTITY}/abha/child/`,
+    method: HttpMethod.POST,
+    TRequest: {} as {
+      parent: string;
+      name: string;
+      date_of_birth: string;
+      gender: string;
+      parent_consent: boolean;
+    },
+    TResponse: {} as BeAbhaNumber,
+    prepare: to(`${IDENTITY}/abha/child/`),
+  },
+  benefits: {
+    path: `${IDENTITY}/abha/benefit/?abha_number={abhaNumber}`,
+    method: HttpMethod.GET,
+    TResponse: {} as unknown,
+    prepare: (call) =>
+      to(`${IDENTITY}/abha/benefit/`, {
+        map: () => ({ abha_number: call.pathParams.abhaNumber }),
+      })(call),
+  },
+});
+
+const ENROL = `${IDENTITY}/abha/enrol`;
+
+/**
+ * Enrolment and login methods beyond Aadhaar OTP (care_abdm_be): face in the ABHA app,
+ * fingerprint or iris from a UIDAI RD device, and demographic details.
+ * Each answers the raw `AbhaSession`; the wizard carries on from it.
+ */
+export const abhaMethodRoutes = apiRoutes({
+  enrolFaceInit: {
+    path: `${ENROL}/face_init/`,
+    method: HttpMethod.POST,
+    TRequest: {} as { consent: boolean },
+    TResponse: {} as BeAbhaSession,
+    prepare: to(`${ENROL}/face_init/`),
+    transform: (s: BeAbhaSession) => remember(s),
+  },
+  enrolFaceStatus: {
+    path: `${ENROL}/face_status/?session={session}`,
+    method: HttpMethod.GET,
+    TResponse: {} as BeAbhaSession,
+    prepare: (call) =>
+      to(`${ENROL}/face_status/`, {
+        map: () => ({ session: call.pathParams.session }),
+      })(call),
+  },
+  enrolFaceComplete: {
+    path: `${ENROL}/face_complete/`,
+    method: HttpMethod.POST,
+    TRequest: {} as { session: string; aadhaar: string; mobile?: string },
+    TResponse: {} as BeAbhaSession,
+    prepare: to(`${ENROL}/face_complete/`),
+    transform: (s: BeAbhaSession) => remember(s),
+  },
+  enrolBiometric: {
+    path: `${ENROL}/biometric/`,
+    method: HttpMethod.POST,
+    TRequest: {} as {
+      aadhaar: string;
+      consent: boolean;
+      modality: "fingerprint" | "iris";
+      pid: string;
+      mobile?: string;
+    },
+    TResponse: {} as BeAbhaSession,
+    prepare: to(`${ENROL}/biometric/`),
+    transform: (s: BeAbhaSession) => remember(s),
+  },
+  enrolDemographic: {
+    path: `${ENROL}/demographic/`,
+    method: HttpMethod.POST,
+    TRequest: {} as {
+      aadhaar: string;
+      consent: boolean;
+      name: string;
+      date_of_birth: string;
+      gender: string;
+      state_code: string;
+      district_code: string;
+      mobile?: string;
+      pincode?: string;
+      address?: string;
+    },
+    TResponse: {} as BeAbhaSession,
+    prepare: to(`${ENROL}/demographic/`),
+    transform: (s: BeAbhaSession) => remember(s),
+  },
+  /** LGD states and districts (HFR masters), for demographic enrolment. */
+  lgdStates: {
+    path: `/api/care_abdm_be/registry/hfr/masters/?kind=hfr-states`,
+    method: HttpMethod.GET,
+    TResponse: {} as unknown,
+    prepare: to(`/api/care_abdm_be/registry/hfr/masters/`, {
+      map: () => ({ kind: "hfr-states" }),
+    }),
+  },
+  lgdDistricts: {
+    path: `/api/care_abdm_be/registry/hfr/masters/?kind=hfr-districts&stateCode={stateCode}`,
+    method: HttpMethod.GET,
+    TResponse: {} as unknown,
+    prepare: (call) =>
+      to(`/api/care_abdm_be/registry/hfr/masters/`, {
+        map: () => ({
+          kind: "hfr-districts",
+          stateCode: call.pathParams.stateCode,
+        }),
+      })(call),
+  },
+});
+
 /** Card and QR are images; the panel fetches them with the CARE token. */
 export const abhaFileUrl = (abhaId: string, kind: "card" | "qr_code") =>
   `${IDENTITY}/abha_number/${abhaId}/${kind}/?facility=${requireFacility()}`;
