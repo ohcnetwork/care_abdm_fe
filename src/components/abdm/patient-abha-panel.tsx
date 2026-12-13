@@ -3,6 +3,7 @@ import AbhaWizard, {
   formatAbhaNumber,
   relayMessage,
 } from "@/components/abdm/abha-wizard";
+import AbdmPatientRecordsSection from "@/components/abdm/patient-records-section";
 import AbhaAccountActions from "@/components/abdm/abha-account-actions";
 import DevFooter from "@/components/abdm/dev/dev-footer";
 import {
@@ -435,6 +436,7 @@ type PatientLike = {
 
 /** Slot: PatientDetailsTabDemographyGeneralInfo (pluginTypes.ts:62-66). */
 export default function AbdmDemographyGeneralInfo({
+  facilityId,
   patientId,
   patientData,
 }: {
@@ -454,6 +456,8 @@ export default function AbdmDemographyGeneralInfo({
         phoneNumber={patientData.phone_number}
         canWrite={canWrite}
       />
+      {/* M2/M3: what this patient's records share with ABDM, and records fetched from others. */}
+      <AbdmPatientRecordsSection patientId={patientId} facilityId={facilityId} />
     </PluginComponent>
   );
 }

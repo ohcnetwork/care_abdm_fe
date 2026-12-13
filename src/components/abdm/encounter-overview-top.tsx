@@ -17,13 +17,14 @@ import { Share2 } from "lucide-react";
  */
 export default function AbdmEncounterOverviewTop({
   encounterId,
+  patientId,
 }: {
   encounter: unknown;
   patientId: string;
   encounterId: string;
 }) {
   const { t } = useTranslation();
-  const { data, isLoading } = useCareContext(encounterId);
+  const { data, isLoading } = useCareContext(encounterId, patientId);
   if (isLoading || !data) return null;
   if (!data.facilityConfigured) return null;
   const view = viewFor(data);

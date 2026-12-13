@@ -21,12 +21,15 @@ export default function AbdmEncounterActions({
   encounter,
   className,
 }: {
-  encounter: { id: string };
+  encounter: { id: string; patient?: { id?: string } };
   className?: string;
 }) {
   const { t } = useTranslation();
   const path = usePath() ?? "";
-  const { data, isLoading } = useCareContext(encounter.id);
+  const { data, isLoading } = useCareContext(
+    encounter.id,
+    encounter.patient?.id,
+  );
   if (isLoading || !data || !data.facilityConfigured) return null;
   const view = viewFor(data);
   const waiting = data.shareItems.filter(

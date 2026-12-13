@@ -1,8 +1,8 @@
+import type { HiuState } from "@/lib/api/hiu";
 import careApi, {
   type AbdmConsentRequest,
   type AbdmConsentRequestStatus,
   type AbdmFetchStatus,
-  type AbdmHiuState,
 } from "@/lib/careApi";
 import { query } from "@/lib/request";
 import { useQuery } from "@tanstack/react-query";
@@ -38,7 +38,7 @@ export function requestInFlight(request: AbdmConsentRequest): boolean {
 }
 
 export function useHiuState(patientId: string, facilityId: string) {
-  return useQuery<AbdmHiuState>({
+  return useQuery<HiuState>({
     queryKey: hiuQueryKey(patientId, facilityId),
     queryFn: query(careApi.consentRequests, {
       pathParams: { patientId },

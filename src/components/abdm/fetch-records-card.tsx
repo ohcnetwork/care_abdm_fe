@@ -7,6 +7,8 @@ import ConsentRequestDialog from "@/components/abdm/consent-request-dialog";
 import FhirRecordViewer from "@/components/abdm/fhir-record-viewer";
 import {
   availableRecords,
+  fromDateInput,
+  toDateInput,
   fetchStatusKey,
   fetchTone,
   hiuQueryKey,
@@ -27,6 +29,16 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -37,15 +49,19 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useTranslation } from "@/hooks/use-translation";
+import type {
+  HiuArtefact,
+  HiuConsentRequest,
+  HiuFetchRequest,
+  HiuState,
+} from "@/lib/api/hiu";
 import careApi, {
-  type AbdmConsentRequest,
   type AbdmConsentRequestCreate,
   type AbdmFetchedRecord,
-  type AbdmHiuState,
 } from "@/lib/careApi";
-import { mutate } from "@/lib/request";
+import { mutate, request } from "@/lib/request";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Download, Eye, Loader2, RefreshCw } from "lucide-react";
+import { Activity, Download, Eye, Loader2, RefreshCw } from "lucide-react";
 import { useState } from "react";
 
 /**
@@ -55,6 +71,11 @@ import { useState } from "react";
  * plug fetches the artefacts, requests the data, decrypts the push and lists the records here.
  * The card is append-only: requests are listed newest first and rows never reshuffle; a request
  * grows a records table below it when records arrive. Every failure is shown (ADR-012 D7).
+ *
+ * care_abdm_be: "Check status" polls the HIE-CM (`consent_requests/refresh`); "Fetch again" asks
+ * an artefact's HIP again, optionally for a narrower window (`artefacts/fetch_records`); each
+ * transfer can be checked with the gateway (`artefacts/transfer_status`). Records are erased at
+ * the consent's erase date, or at once on revoke, deny or expiry.
  */
 
 function errorMessage(error: unknown, fallback: string) {
@@ -71,7 +92,7 @@ function RecordRows({
   onOpen,
   t,
 }: {
-  request: AbdmConsentRequest;
+  request: HiuConsentRequest;
   onOpen: (record: AbdmFetchedRecord) => void;
   t: (key: string, options?: Record<string, unknown>) => string;
 }) {
@@ -137,6 +158,193 @@ function RecordRows({
   );
 }
 
+/** The gateway's view of one transfer, read on demand (it is not stored). */
+function TransferCheck({
+  fetch,
+  t,
+}: {
+  fetch: HiuFetchRequest;
+  t: (key: string, options?: Record<string, unknown>) => string;
+}) {
+  const check = useMutation({
+    mutationFn: () =>
+      request(careApi.transferStatus, {
+        queryParams: { hi_request: fetch.id },
+        silent: true,
+      }),
+  });
+  const summary = check.data
+    ? String(
+        (check.data as { status?: unknown; hiRequestStatus?: unknown })
+          .status ??
+          (check.data as { hiRequestStatus?: unknown }).hiRequestStatus ??
+          JSON.stringify(check.data),
+      )
+    : null;
+  return (
+    <span className="flex flex-wrap items-center gap-2 text-xs">
+      <Button
+        type="button"
+        variant="ghost"
+        size="xs"
+        disabled={!fetch.transactionId || check.isPending}
+        onClick={() => check.mutate()}
+      >
+        {check.isPending ? (
+          <Loader2 className="size-3.5 animate-spin" />
+        ) : (
+          <Activity className="size-3.5" />
+        )}
+        {t("abdm_fetch_transfer_check")}
+      </Button>
+      {summary && (
+        <span className="text-muted-foreground font-mono">{summary}</span>
+      )}
+      {check.isError && (
+        <span className="text-destructive">
+          {errorMessage(check.error, t("abdm_fetch_transfer_check_failed"))}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** "Fetch again": pick the artefact (one per HIP) and, optionally, a narrower window. */
+function FetchAgainDialog({
+  request: consentRequest,
+  open,
+  onOpenChange,
+  onSubmit,
+  pending,
+  t,
+}: {
+  request: HiuConsentRequest | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSubmit: (body: {
+    artefact: string;
+    date_from?: string;
+    date_to?: string;
+  }) => void;
+  pending: boolean;
+  t: (key: string, options?: Record<string, unknown>) => string;
+}) {
+  const live = consentRequest?.artefacts.filter((a) => a.live) ?? [];
+  const [artefactId, setArtefactId] = useState<string>("");
+  const artefact: HiuArtefact | undefined =
+    live.find((a) => a.id === artefactId) ?? live[0];
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const min = artefact?.dateFrom ? toDateInput(artefact.dateFrom) : undefined;
+  const max = artefact?.dateTo ? toDateInput(artefact.dateTo) : undefined;
+  const reset = (a?: HiuArtefact) => {
+    setFrom(a?.dateFrom ? toDateInput(a.dateFrom) : "");
+    setTo(a?.dateTo ? toDateInput(a.dateTo) : "");
+  };
+  const bad = Boolean(from && to && from > to);
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (o) {
+          setArtefactId(live[0]?.id ?? "");
+          reset(live[0]);
+        }
+        onOpenChange(o);
+      }}
+    >
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{t("abdm_fetch_again_title")}</DialogTitle>
+          <DialogDescription>{t("abdm_fetch_again_intro")}</DialogDescription>
+        </DialogHeader>
+        {live.length > 1 && (
+          <div className="grid gap-1.5">
+            <Label>{t("abdm_fetch_record_from")}</Label>
+            <div className="grid gap-1">
+              {live.map((a) => (
+                <Button
+                  key={a.id}
+                  type="button"
+                  variant={a.id === artefact?.id ? "default" : "outline"}
+                  size="sm"
+                  className="justify-start"
+                  onClick={() => {
+                    setArtefactId(a.id);
+                    reset(a);
+                  }}
+                >
+                  {a.hipName || a.hipId}
+                </Button>
+              ))}
+            </div>
+          </div>
+        )}
+        <div className="grid grid-cols-2 gap-3">
+          <div className="grid gap-1.5">
+            <Label htmlFor="abdm-refetch-from">
+              {t("abdm_fetch_again_from")}
+            </Label>
+            <Input
+              id="abdm-refetch-from"
+              type="date"
+              value={from}
+              min={min}
+              max={max}
+              onChange={(e) => setFrom(e.target.value)}
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="abdm-refetch-to">{t("abdm_fetch_again_to")}</Label>
+            <Input
+              id="abdm-refetch-to"
+              type="date"
+              value={to}
+              min={min}
+              max={max}
+              onChange={(e) => setTo(e.target.value)}
+            />
+          </div>
+        </div>
+        {artefact && (
+          <p className="text-muted-foreground text-xs">
+            {t("abdm_fetch_again_granted", {
+              from: artefact.dateFrom ? formatDay(artefact.dateFrom) : "\u2014",
+              to: artefact.dateTo ? formatDay(artefact.dateTo) : "\u2014",
+            })}
+          </p>
+        )}
+        {bad && (
+          <p className="text-destructive text-xs">
+            {t("abdm_fetch_dialog_bad_range")}
+          </p>
+        )}
+        <DialogFooter>
+          <Button
+            type="button"
+            disabled={!artefact || bad || pending}
+            onClick={() =>
+              artefact &&
+              onSubmit({
+                artefact: artefact.id,
+                date_from: from ? fromDateInput(from) : undefined,
+                date_to: to ? fromDateInput(to, true) : undefined,
+              })
+            }
+          >
+            {pending ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <Download className="size-4" />
+            )}
+            {t("abdm_fetch_again")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function RequestRow({
   request,
   busy,
@@ -145,7 +353,7 @@ function RequestRow({
   onOpen,
   t,
 }: {
-  request: AbdmConsentRequest;
+  request: HiuConsentRequest;
   busy: boolean;
   onRefresh: () => void;
   onFetch: () => void;
@@ -195,6 +403,7 @@ function RequestRow({
         </div>
         <div className="flex shrink-0 gap-2">
           {(request.open ||
+            request.status === "GRANTED" ||
             (fetch &&
               (fetch.status === "requested" ||
                 fetch.status === "acknowledged"))) && (
@@ -228,6 +437,28 @@ function RequestRow({
           </AlertDescription>
         </Alert>
       )}
+      {fetch && request.status === "GRANTED" && (
+        <div className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+          <span className="tabular-nums">
+            {t("abdm_fetch_transfer_pages", { pages: fetch.pages })}
+            {(fetch as HiuFetchRequest).dateFrom &&
+              ` · ${formatDay((fetch as HiuFetchRequest).dateFrom!)} – ${formatDay(
+                (fetch as HiuFetchRequest).dateTo ?? fetch.requestedAt,
+              )}`}
+          </span>
+          <TransferCheck fetch={fetch as HiuFetchRequest} t={t} />
+        </div>
+      )}
+      {request.status === "GRANTED" && request.dataEraseAt && (
+        <p className="text-muted-foreground text-xs">
+          {t(
+            new Date(request.dataEraseAt).getTime() > Date.now()
+              ? "abdm_fetch_erase_at"
+              : "abdm_fetch_erased",
+            { when: formatDay(request.dataEraseAt) },
+          )}
+        </p>
+      )}
       {request.status === "GRANTED" && records === 0 && !failure && (
         <p className="text-muted-foreground text-xs">
           {inFlight
@@ -254,10 +485,11 @@ export default function FetchRecordsCard({
   const [actionError, setActionError] = useState<string>();
   const { data, isLoading, isError } = useHiuState(patientId, facilityId);
 
-  const apply = (next: AbdmHiuState) => {
-    qc.setQueryData(hiuQueryKey(patientId, facilityId), next);
-  };
-  const create = useMutation<AbdmHiuState, unknown, AbdmConsentRequestCreate>({
+  const key = hiuQueryKey(patientId, facilityId);
+  const apply = (next: HiuState) => qc.setQueryData(key, next);
+  const reload = () => qc.invalidateQueries({ queryKey: key });
+  const [refetchFor, setRefetchFor] = useState<HiuConsentRequest | null>(null);
+  const create = useMutation<HiuState, unknown, AbdmConsentRequestCreate>({
     mutationFn: mutate(careApi.createConsentRequest, {
       pathParams: { patientId },
       silent: true,
@@ -267,34 +499,28 @@ export default function FetchRecordsCard({
       apply(next);
       setDialogOpen(false);
     },
-    onError: (error) => {
-      // A refused init answers 502 with the full state: show it, the row carries the failure.
-      const cause = (error as { cause?: AbdmHiuState }).cause;
-      if (cause && Array.isArray(cause.requests)) {
-        apply(cause);
-        setDialogOpen(false);
-        return;
-      }
-      setActionError(errorMessage(error, t("abdm_fetch_request_failed")));
-    },
+    onError: (error) =>
+      setActionError(errorMessage(error, t("abdm_fetch_request_failed"))),
   });
-  const action = useMutation<
-    AbdmHiuState,
-    unknown,
-    { requestId: string; action: "refresh" | "fetch" }
-  >({
-    mutationFn: ({ requestId, action }) =>
-      mutate(careApi.consentRequestAction, {
-        pathParams: { patientId, requestId, action },
-        silent: true,
-      })({}),
+  const refresh = useMutation({
+    mutationFn: mutate(careApi.refreshConsentRequest, { silent: true }),
     onMutate: () => setActionError(undefined),
-    onSuccess: apply,
+    onSuccess: reload,
+    onError: (error) =>
+      setActionError(errorMessage(error, t("abdm_fetch_action_failed"))),
+  });
+  const refetch = useMutation({
+    mutationFn: mutate(careApi.fetchArtefactRecords, { silent: true }),
+    onMutate: () => setActionError(undefined),
+    onSuccess: () => {
+      setRefetchFor(null);
+      reload();
+    },
     onError: (error) =>
       setActionError(errorMessage(error, t("abdm_fetch_action_failed"))),
   });
 
-  const busy = create.isPending || action.isPending;
+  const busy = create.isPending || refresh.isPending || refetch.isPending;
   const canRequest =
     Boolean(data?.facilityConfigured) &&
     Boolean(data?.callbackUrlSet) &&
@@ -351,12 +577,8 @@ export default function FetchRecordsCard({
             request={request}
             busy={busy}
             t={t}
-            onRefresh={() =>
-              action.mutate({ requestId: request.id, action: "refresh" })
-            }
-            onFetch={() =>
-              action.mutate({ requestId: request.id, action: "fetch" })
-            }
+            onRefresh={() => refresh.mutate({ consent_request: request.id })}
+            onFetch={() => setRefetchFor(request)}
             onOpen={setRecord}
           />
         ))}
@@ -391,6 +613,14 @@ export default function FetchRecordsCard({
           error={actionError}
         />
       )}
+      <FetchAgainDialog
+        request={refetchFor}
+        open={Boolean(refetchFor)}
+        onOpenChange={(o) => !o && setRefetchFor(null)}
+        onSubmit={(body) => refetch.mutate(body)}
+        pending={refetch.isPending}
+        t={t}
+      />
       <FhirRecordViewer
         patientId={patientId}
         record={record}

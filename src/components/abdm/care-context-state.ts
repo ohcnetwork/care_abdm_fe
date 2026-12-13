@@ -1,3 +1,4 @@
+import type { EncounterCareContextState } from "@/lib/api/hip";
 import careApi, { type AbdmCareContextState } from "@/lib/careApi";
 import { query } from "@/lib/request";
 import { useQuery } from "@tanstack/react-query";
@@ -42,6 +43,8 @@ export function viewFor(state: AbdmCareContextState): CareContextView {
   const failure = state.failure;
   if (failure) return failure.retry === "after" ? "waiting" : "failed";
   if (context.status === "failed") return "failed";
+  // care_abdm_be "staged": the visit has records and waits for its close or a desk "Link now".
+  if (context.status === "pending") return "ready";
   return "in_progress";
 }
 
@@ -60,11 +63,16 @@ export function formatTime(value: Date): string {
   });
 }
 
-export function useCareContext(encounterId: string) {
-  return useQuery<AbdmCareContextState>({
+/**
+ * `patientId` lets a visit with no care context yet still show the patient's ABHA (care_abdm_be
+ * creates the context only once the visit has a record to share).
+ */
+export function useCareContext(encounterId: string, patientId?: string) {
+  return useQuery<EncounterCareContextState>({
     queryKey: careContextQueryKey(encounterId),
     queryFn: query(careApi.encounterCareContext, {
       pathParams: { encounterId },
+      queryParams: { patient: patientId },
       silent: true,
     }),
     retry: false,

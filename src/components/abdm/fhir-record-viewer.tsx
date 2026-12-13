@@ -375,7 +375,7 @@ export default function FhirRecordViewer({
   const detail = useQuery({
     queryKey: ["abdm", "patient", patientId, "record", record?.id],
     queryFn: query(careApi.fetchedRecord, {
-      pathParams: { patientId, recordId: record?.id ?? "" },
+      pathParams: { recordId: record?.id ?? "" },
       silent: true,
     }),
     enabled: Boolean(record?.id && record.available),
