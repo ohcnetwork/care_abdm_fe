@@ -66,7 +66,11 @@ export type BeArtefact = {
   artefact_id: string;
   consent_request: string | null;
   status: "GRANTED" | "REVOKED" | "EXPIRED" | "DENIED";
+  /** When `status` last changed: the grant, then the revoke, expiry or denial. */
+  status_changed_at: string | null;
   active: boolean;
+  /** The granted purpose code (from the artefact itself). */
+  purpose: string;
   hip_id: string;
   hip_name: string;
   hi_types: string[];
@@ -81,20 +85,24 @@ export type BeArtefact = {
   hi_requests: BeHiRequest[];
 };
 
+export type BeConsentRequestStatus =
+  | "pending"
+  | "REQUESTED"
+  | "GRANTED"
+  | "DENIED"
+  | "EXPIRED"
+  | "REVOKED"
+  | "failed";
+
 /** `ConsentRequestSpec` */
 export type BeConsentRequest = {
   id: string;
   consent_request_id: string | null;
-  status:
-    | "pending"
-    | "REQUESTED"
-    | "GRANTED"
-    | "DENIED"
-    | "EXPIRED"
-    | "REVOKED"
-    | "failed";
+  status: BeConsentRequestStatus;
   patient: string | null;
+  patient_name: string;
   abha_address: string;
+  abha_number: string;
   hiu_id: string;
   requester: string | null;
   requester_name: string;
@@ -259,8 +267,11 @@ function toRecord(r: BeHealthRecord): AbdmFetchedRecord {
   };
 }
 
+/** One artefact: what the patient actually granted, which can differ from what was asked. */
 export type HiuArtefact = Omit<AbdmConsentArtefact, "fetches"> & {
   accessMode: string;
+  purposeCode: string;
+  statusChangedAt: string | null;
   fetches: HiuFetchRequest[];
 };
 
@@ -284,6 +295,8 @@ function toArtefact(a: BeArtefact, records: BeHealthRecord[]): HiuArtefact {
     fetches: a.hi_requests.map(toFetch),
     records: records.filter((r) => r.artefact === a.artefact_id).map(toRecord),
     accessMode: a.access_mode,
+    purposeCode: a.purpose,
+    statusChangedAt: a.status_changed_at,
   };
 }
 
@@ -293,7 +306,11 @@ const purposeText = (code: string) =>
 export type HiuConsentRequest = Omit<AbdmConsentRequest, "artefacts"> & {
   /** care_abdm_be: the init is queued and the HIE-CM has not answered yet. */
   pending: boolean;
+  /** The status exactly as care_abdm_be returned it (`pending` until `on-init`). */
+  beStatus: BeConsentRequestStatus;
+  patientName: string;
   abhaAddress: string;
+  abhaNumber: string;
   artefacts: HiuArtefact[];
 };
 
@@ -329,7 +346,10 @@ function toRequest(
         ? failure(r.error_code, r.last_error)
         : null,
     artefacts: r.artefacts.map((a) => toArtefact(a, records)),
+    beStatus: r.status,
+    patientName: r.patient_name ?? "",
     abhaAddress: r.abha_address,
+    abhaNumber: r.abha_number ?? "",
   };
 }
 
@@ -417,6 +437,14 @@ export const hiuRoutes = apiRoutes({
     TRequest: {} as { artefact: string; date_from?: string; date_to?: string },
     TResponse: {} as BeHiRequest,
     prepare: to(`${HIU}/artefacts/fetch_records/`),
+  },
+  /** `consent/v3/fetch` again, to see where the artefact stands (a revoke shows as REVOKED). */
+  refetchArtefact: {
+    path: `${HIU}/artefacts/refetch/`,
+    method: HttpMethod.POST,
+    TRequest: {} as { artefact: string },
+    TResponse: {} as BeArtefact,
+    prepare: to(`${HIU}/artefacts/refetch/`),
   },
   /** The gateway's own view of a transfer (`health-information/request/status`). */
   transferStatus: {

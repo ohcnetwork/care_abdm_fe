@@ -67,6 +67,30 @@ function quantity(value: unknown): string {
   return number ? `${number} ${str(q.unit) || str(q.code)}`.trim() : "";
 }
 
+/** `Money` → "1250.00 INR". */
+function money(value: unknown): string {
+  const m = obj(value);
+  const amount = str(m.value);
+  return amount ? `${amount} ${str(m.currency)}`.trim() : "";
+}
+
+/** An Invoice line: its charge item's code (inline or referenced) and its net price. */
+function invoiceLine(bundle: Bundle, value: unknown): string {
+  const line = obj(value);
+  const item =
+    resolve(bundle, line.chargeItemReference) ??
+    obj(line.chargeItemCodeableConcept);
+  const name =
+    str((item as Resource).resourceType) === "ChargeItem"
+      ? codeText((item as Resource).code)
+      : codeText(item);
+  const components = arr(line.priceComponent).map(obj);
+  const base =
+    components.find((c) => str(c.type) === "base") ?? components[0] ?? {};
+  const price = money(base.amount);
+  return [name, price].filter(Boolean).join(" · ");
+}
+
 function when(value: unknown): string {
   const text = str(value);
   if (!text) return "";
@@ -254,6 +278,30 @@ function ResourceSummary({
         codeText(arr(resource.serviceType)[0]) || str(resource.description),
       );
       push(t("abdm_record_field_date"), when(resource.start));
+      break;
+    case "Invoice": {
+      push(t("abdm_record_field_invoice"), codeText(resource.type));
+      push(t("abdm_record_field_status"), str(resource.status));
+      push(t("abdm_record_field_date"), when(resource.date));
+      const lines = arr(resource.lineItem)
+        .map((l) => invoiceLine(bundle, l))
+        .filter(Boolean);
+      push(t("abdm_record_field_line_items"), lines.join("; "));
+      push(t("abdm_record_field_total_net"), money(resource.totalNet));
+      push(t("abdm_record_field_total_gross"), money(resource.totalGross));
+      break;
+    }
+    case "ChargeItem":
+      push(t("abdm_record_field_charge"), codeText(resource.code));
+      push(t("abdm_record_field_status"), str(resource.status));
+      push(t("abdm_record_field_quantity"), quantity(resource.quantity));
+      push(
+        t("abdm_record_field_date"),
+        when(resource.occurrenceDateTime) ||
+          period(resource.occurrencePeriod) ||
+          when(resource.enteredDate),
+      );
+      push(t("abdm_record_field_price"), money(resource.priceOverride));
       break;
     case "Encounter":
       push(

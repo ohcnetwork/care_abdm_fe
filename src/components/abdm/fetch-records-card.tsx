@@ -76,7 +76,22 @@ import { useState } from "react";
  * an artefact's HIP again, optionally for a narrower window (`artefacts/fetch_records`); each
  * transfer can be checked with the gateway (`artefacts/transfer_status`). Records are erased at
  * the consent's erase date, or at once on revoke, deny or expiry.
+ *
+ * Each request shows the patient (name, ABHA address, ABHA number) and what was asked; each
+ * artefact under it shows what the patient actually granted (HI types, dates, erase date), its own
+ * status and when that changed, and can be fetched from the HIE-CM again ("Re-check consent",
+ * `artefacts/refetch`), which shows a revoke (HIU_FLOW_102, 104, 106, 202).
  */
+
+const stamp = (value: string | null | undefined) =>
+  value ? `${formatDay(value)} ${formatTime(new Date(value))}` : "\u2014";
+
+function artefactTone(status: HiuArtefact["status"]) {
+  if (status === "GRANTED") return "success" as const;
+  if (status === "REVOKED" || status === "DENIED")
+    return "destructive" as const;
+  return "neutral" as const;
+}
 
 function errorMessage(error: unknown, fallback: string) {
   if (error && typeof error === "object" && "cause" in error) {
@@ -149,6 +164,91 @@ function RecordRows({
                 onClick={() => onOpen(record)}
               >
                 <Eye className="size-4" /> {t("abdm_fetch_record_open")}
+              </Button>
+            </TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  );
+}
+
+/** The artefacts of a grant (one per HIP): what was granted, and where each stands. */
+function ArtefactRows({
+  request,
+  busy,
+  onRecheck,
+  t,
+}: {
+  request: HiuConsentRequest;
+  busy: boolean;
+  onRecheck: (artefact: HiuArtefact) => void;
+  t: (key: string, options?: Record<string, unknown>) => string;
+}) {
+  if (request.artefacts.length === 0) return null;
+  return (
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead>{t("abdm_fetch_record_from")}</TableHead>
+          <TableHead>{t("abdm_fetch_artefact_status")}</TableHead>
+          <TableHead>{t("abdm_fetch_artefact_granted")}</TableHead>
+          <TableHead />
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {request.artefacts.map((artefact) => (
+          <TableRow key={artefact.id}>
+            <TableCell>
+              <div className="grid gap-0.5">
+                <span>{artefact.hipName || artefact.hipId || "\u2014"}</span>
+                <span className="text-muted-foreground font-mono text-xs">
+                  {artefact.artefactId}
+                </span>
+              </div>
+            </TableCell>
+            <TableCell className="text-xs whitespace-nowrap">
+              <Badge variant={artefactTone(artefact.status)} size="sm">
+                {t(requestStatusKey(artefact.status))}
+              </Badge>
+              <span className="text-muted-foreground mt-0.5 block">
+                {stamp(artefact.statusChangedAt)}
+              </span>
+            </TableCell>
+            <TableCell className="text-xs">
+              <div className="grid gap-0.5">
+                <span>
+                  {artefact.hiTypes.map((h) => hiTypeLabel(t, h)).join(", ") ||
+                    "\u2014"}
+                </span>
+                <span className="text-muted-foreground">
+                  {t("abdm_fetch_range")}{" "}
+                  {artefact.dateFrom ? formatDay(artefact.dateFrom) : "\u2014"}{" "}
+                  – {artefact.dateTo ? formatDay(artefact.dateTo) : "\u2014"}
+                </span>
+                <span className="text-muted-foreground">
+                  {t("abdm_fetch_artefact_erase_at", {
+                    when: stamp(artefact.dataEraseAt),
+                  })}
+                </span>
+                {artefact.purposeCode &&
+                  artefact.purposeCode !== request.purposeCode && (
+                    <span className="text-muted-foreground">
+                      {artefact.purposeCode}
+                    </span>
+                  )}
+              </div>
+            </TableCell>
+            <TableCell className="text-right">
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                disabled={busy}
+                onClick={() => onRecheck(artefact)}
+              >
+                <RefreshCw className="size-3.5" />
+                {t("abdm_fetch_artefact_recheck")}
               </Button>
             </TableCell>
           </TableRow>
@@ -350,6 +450,7 @@ function RequestRow({
   busy,
   onRefresh,
   onFetch,
+  onRecheck,
   onOpen,
   t,
 }: {
@@ -357,6 +458,7 @@ function RequestRow({
   busy: boolean;
   onRefresh: () => void;
   onFetch: () => void;
+  onRecheck: (artefact: HiuArtefact) => void;
   onOpen: (record: AbdmFetchedRecord) => void;
   t: (key: string, options?: Record<string, unknown>) => string;
 }) {
@@ -371,9 +473,15 @@ function RequestRow({
       <div className="flex flex-wrap items-start gap-3">
         <div className="grid grow gap-0.5 text-sm">
           <span className="flex flex-wrap items-center gap-2">
-            <Badge variant={requestTone(request.status)} size="sm">
-              {t(requestStatusKey(request.status))}
-            </Badge>
+            {request.beStatus === "pending" ? (
+              <Badge variant="neutral" size="sm">
+                {t("abdm_cr_status_pending")}
+              </Badge>
+            ) : (
+              <Badge variant={requestTone(request.status)} size="sm">
+                {t(requestStatusKey(request.status))}
+              </Badge>
+            )}
             {fetch && request.status === "GRANTED" && (
               <Badge variant={fetchTone(fetch.status)} size="sm">
                 {t(fetchStatusKey(fetch.status))}
@@ -383,6 +491,13 @@ function RequestRow({
               <Loader2 className="text-muted-foreground size-3.5 animate-spin" />
             )}
           </span>
+          <span className="text-xs">
+            {t("abdm_fetch_patient", {
+              name: request.patientName || "\u2014",
+              address: request.abhaAddress || "\u2014",
+              number: request.abhaNumber || "\u2014",
+            })}
+          </span>
           <span>
             {request.hiTypes.map((h) => hiTypeLabel(t, h)).join(", ")}
           </span>
@@ -391,13 +506,18 @@ function RequestRow({
             {formatDay(request.dateTo)} · {request.purposeText} ·{" "}
             {request.hipName || t("abdm_fetch_all_providers")}
           </span>
+          {request.dataEraseAt && (
+            <span className="text-muted-foreground text-xs">
+              {t("abdm_fetch_expiry_on", { when: stamp(request.dataEraseAt) })}
+            </span>
+          )}
           <span className="text-muted-foreground text-xs">
             {t("abdm_fetch_requested_by", {
               name: request.requestedBy || "\u2014",
               when: `${formatDay(request.requestedAt)} ${formatTime(new Date(request.requestedAt))}`,
             })}
             {request.decidedAt &&
-              ` · ${t("abdm_fetch_decided_at")} ${formatDay(request.decidedAt)} ${formatTime(new Date(request.decidedAt))}`}
+              ` · ${t(requestStatusKey(request.status))} ${stamp(request.decidedAt)}`}
             {request.reason && ` · ${request.reason}`}
           </span>
         </div>
@@ -466,6 +586,7 @@ function RequestRow({
             : t("abdm_fetch_no_records_yet")}
         </p>
       )}
+      <ArtefactRows request={request} busy={busy} onRecheck={onRecheck} t={t} />
       <RecordRows request={request} onOpen={onOpen} t={t} />
     </div>
   );
@@ -520,7 +641,19 @@ export default function FetchRecordsCard({
       setActionError(errorMessage(error, t("abdm_fetch_action_failed"))),
   });
 
-  const busy = create.isPending || refresh.isPending || refetch.isPending;
+  const recheck = useMutation({
+    mutationFn: mutate(careApi.refetchArtefact, { silent: true }),
+    onMutate: () => setActionError(undefined),
+    onSuccess: reload,
+    onError: (error) =>
+      setActionError(errorMessage(error, t("abdm_fetch_action_failed"))),
+  });
+
+  const busy =
+    create.isPending ||
+    refresh.isPending ||
+    refetch.isPending ||
+    recheck.isPending;
   const canRequest =
     Boolean(data?.facilityConfigured) &&
     Boolean(data?.callbackUrlSet) &&
@@ -579,6 +712,7 @@ export default function FetchRecordsCard({
             t={t}
             onRefresh={() => refresh.mutate({ consent_request: request.id })}
             onFetch={() => setRefetchFor(request)}
+            onRecheck={(artefact) => recheck.mutate({ artefact: artefact.id })}
             onOpen={setRecord}
           />
         ))}

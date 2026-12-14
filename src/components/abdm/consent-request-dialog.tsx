@@ -33,6 +33,10 @@ import { useEffect, useMemo, useState } from "react";
  */
 
 const VALIDITY_DAYS = [7, 30, 90, 180] as const;
+/** `CUSTOM_VALIDITY` in the validity select: a validity in minutes, e.g. a few minutes to see a
+ * consent expire (HIU_FLOW_301). */
+const CUSTOM_VALIDITY = -1;
+const MAX_CUSTOM_MINUTES = 60 * 24 * 365;
 
 /**
  * Record range presets. Every preset ends today: a desk asking for records almost never wants an
@@ -57,6 +61,10 @@ function addDays(days: number): string {
   const d = new Date();
   d.setDate(d.getDate() + days);
   return d.toISOString();
+}
+
+function addMinutes(minutes: number): string {
+  return new Date(Date.now() + minutes * 60 * 1000).toISOString();
 }
 
 export default function ConsentRequestDialog({
@@ -85,6 +93,7 @@ export default function ConsentRequestDialog({
   const [from, setFrom] = useState(toDateInput(state.defaults.dateFrom));
   const [to, setTo] = useState(toDateInput(state.defaults.dateTo));
   const [validity, setValidity] = useState<number>(30);
+  const [minutes, setMinutes] = useState("5");
   const [providerQuery, setProviderQuery] = useState("");
   const [provider, setProvider] = useState<AbdmProvider | null>(null);
   const [localError, setLocalError] = useState<string>();
@@ -98,6 +107,7 @@ export default function ConsentRequestDialog({
     setFrom(toDateInput(state.defaults.dateFrom));
     setTo(toDateInput(state.defaults.dateTo));
     setValidity(30);
+    setMinutes("5");
     setProviderQuery("");
     setProvider(null);
     setLocalError(undefined);
@@ -116,8 +126,13 @@ export default function ConsentRequestDialog({
   const valid = useMemo(() => {
     if (types.size === 0) return t("abdm_fetch_dialog_no_types");
     if (from && to && from > to) return t("abdm_fetch_dialog_bad_range");
+    if (validity === CUSTOM_VALIDITY) {
+      const value = Number(minutes);
+      if (!Number.isInteger(value) || value < 1 || value > MAX_CUSTOM_MINUTES)
+        return t("abdm_fetch_validity_minutes_invalid");
+    }
     return "";
-  }, [types, from, to, t]);
+  }, [types, from, to, validity, minutes, t]);
 
   const submit = () => {
     if (valid) {
@@ -131,7 +146,10 @@ export default function ConsentRequestDialog({
       hi_types: [...types],
       date_from: fromDateInput(from),
       date_to: fromDateInput(to, true),
-      data_erase_at: addDays(validity),
+      data_erase_at:
+        validity === CUSTOM_VALIDITY
+          ? addMinutes(Number(minutes))
+          : addDays(validity),
       hip_id: provider?.id ?? "",
       hip_name: provider?.name ?? "",
     });
@@ -245,18 +263,36 @@ export default function ConsentRequestDialog({
 
           <div className="grid gap-1.5">
             <Label htmlFor="abdm-cr-validity">{t("abdm_fetch_validity")}</Label>
-            <select
-              id="abdm-cr-validity"
-              className={selectClass}
-              value={validity}
-              onChange={(e) => setValidity(Number(e.target.value))}
-            >
-              {VALIDITY_DAYS.map((days) => (
-                <option key={days} value={days}>
-                  {t("abdm_fetch_validity_days", { days: String(days) })}
+            <div className="grid grid-cols-2 gap-3">
+              <select
+                id="abdm-cr-validity"
+                className={selectClass}
+                value={validity}
+                onChange={(e) => setValidity(Number(e.target.value))}
+              >
+                {VALIDITY_DAYS.map((days) => (
+                  <option key={days} value={days}>
+                    {t("abdm_fetch_validity_days", { days: String(days) })}
+                  </option>
+                ))}
+                <option value={CUSTOM_VALIDITY}>
+                  {t("abdm_fetch_validity_custom")}
                 </option>
-              ))}
-            </select>
+              </select>
+              <Input
+                id="abdm-cr-validity-minutes"
+                type="number"
+                min={1}
+                max={MAX_CUSTOM_MINUTES}
+                step={1}
+                inputMode="numeric"
+                aria-label={t("abdm_fetch_validity_minutes")}
+                placeholder={t("abdm_fetch_validity_minutes")}
+                disabled={validity !== CUSTOM_VALIDITY}
+                value={validity === CUSTOM_VALIDITY ? minutes : ""}
+                onChange={(e) => setMinutes(e.target.value)}
+              />
+            </div>
             <p className="text-muted-foreground text-xs">
               {t("abdm_fetch_validity_help")}
             </p>

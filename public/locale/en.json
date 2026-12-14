@@ -1613,5 +1613,22 @@
   "abdm_dev_check_id_bridge_services": "Bridge services",
   "abdm_dev_check_id_callback_signing_keys": "Callback signing keys",
   "abdm_dev_check_id_registered_facilities": "Registered facilities",
-  "abdm_dev_check_id_facility": "This facility"
+  "abdm_dev_check_id_facility": "This facility",
+  "abdm_cr_status_pending": "Sending to ABDM",
+  "abdm_fetch_patient": "{{name}} · ABHA address {{address}} · ABHA number {{number}}",
+  "abdm_fetch_expiry_on": "Consent valid until {{when}}",
+  "abdm_fetch_artefact_status": "Consent status",
+  "abdm_fetch_artefact_granted": "Granted by the patient",
+  "abdm_fetch_artefact_erase_at": "Valid until {{when}}",
+  "abdm_fetch_artefact_recheck": "Re-check consent",
+  "abdm_fetch_validity_custom": "Custom (minutes)",
+  "abdm_fetch_validity_minutes": "Minutes",
+  "abdm_fetch_validity_minutes_invalid": "Enter the validity as a whole number of minutes, from 1 to 525600.",
+  "abdm_record_field_charge": "Charge",
+  "abdm_record_field_invoice": "Invoice",
+  "abdm_record_field_line_items": "Items",
+  "abdm_record_field_price": "Price",
+  "abdm_record_field_quantity": "Quantity",
+  "abdm_record_field_total_gross": "Total (gross)",
+  "abdm_record_field_total_net": "Total (net)"
 }
