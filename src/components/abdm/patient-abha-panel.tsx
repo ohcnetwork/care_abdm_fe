@@ -31,7 +31,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, CreditCard, IdCard, Link2, ShieldCheck } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
 /**
  * Shared ABHA panel for an existing patient. Mounted from two host slots:
@@ -155,15 +155,10 @@ export function AbhaPanel({
         },
       },
     );
-  // Saving the registration form was the desk's confirmation: link as soon as the new
-  // patient's page opens, once. A refusal leaves the offer and its reason on screen.
-  const autoLinked = useRef(false);
-  useEffect(() => {
-    if (!offerPending || autoLinked.current) return;
-    autoLinked.current = true;
-    linkPending();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [offerPending]);
+  // The pending ABHA is matched to this patient by name and creation time only, so two
+  // same-name patients registered close together could both match. Linking therefore waits
+  // for the desk to confirm it here, with the ABHA and the name on screen; it never links
+  // on its own.
 
   /*
    * A linked ABHA is an identity, so the panel takes the inverted hero face (ADR-017 decision 7),

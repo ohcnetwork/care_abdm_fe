@@ -1382,7 +1382,7 @@
   "abdm_unsaved_changes": "You have unsaved changes.",
   "abdm_use_account": "Use this ABHA",
   "abdm_verify": "Verify",
-  "abdm_will_link_on_save": "Linked to the patient as soon as the saved patient's page opens.",
+  "abdm_will_link_on_save": "After you save, confirm the link on the new patient's page.",
   "abdm_yes": "Yes",
   "abdm_pending_link_title": "ABHA from registration",
   "abdm_pending_link_hint": "Proved at the desk while registering {{name}}. Link it to this patient?",

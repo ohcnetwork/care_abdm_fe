@@ -23,8 +23,8 @@ import { useCallback, useEffect, useState } from "react";
  * The ABHA step fills the form, and the fields that came from ABHA (name, date of birth,
  * gender) are then read-only (NHA VRFY_ABHA_101/201/102/202/306, CRT_ABHA_305); address,
  * mobile and the rest stay editable. We set `extensions.abdm.abha` (the care_abdm_be
- * AbhaNumber id) and remember it for the new patient's page, which links it as soon as it opens
- * (lib/pending-link.ts, patient-abha-panel.tsx): CARE has no hook that links on save itself.
+ * AbhaNumber id) and remember it for the new patient's page, which offers it for a one-click
+ * confirm (lib/pending-link.ts, patient-abha-panel.tsx): CARE has no hook that links on save.
  *
  * 1 ABHA number is 1 beneficiary: an ABHA another patient already holds fills nothing here.
  * The desk sees NHA's "already linked" message with the two records side by side and opens
@@ -206,8 +206,8 @@ export default function AbdmPatientRegistrationForm({
       }
       setLocked(Object.keys(lockedNow).length ? lockedNow : null);
       form.setValue("extensions.abdm.abha", r.txnId, { shouldDirty: true });
-      // The new patient's page links this ABHA as soon as it opens (patient-abha-panel.tsx),
-      // for the patient whose name the ABHA filled in here.
+      // The new patient's page offers this ABHA for the desk to confirm (patient-abha-panel.tsx),
+      // on the patient whose name the ABHA filled in here.
       setPendingLink({
         abhaId: r.txnId,
         abhaNumber: r.abhaNumber,

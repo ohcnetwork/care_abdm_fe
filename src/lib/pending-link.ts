@@ -3,10 +3,11 @@
  *
  * care_abdm_be links an ABHA with `abha_number/<id>/link_patient/`, which needs the patient id,
  * and CARE's create form has none until it saves (CARE has no plugin hook that runs on save).
- * So the new patient's page links it as soon as it opens: the desk chose the ABHA on the form,
- * and saving the form is the confirmation. It links only the patient the ABHA filled in, by the
- * name the ABHA locked on the form and a patient created after the ABHA step
- * (`pendingLinkFor`); any other patient page leaves it alone.
+ * So the new patient's page offers it, and the desk confirms the link there with one click. It is
+ * offered only on the patient the ABHA filled in, by the name the ABHA locked on the form and a
+ * patient created after the ABHA step (`pendingLinkFor`). That match is not unique (two
+ * same-name patients registered close together), which is why it is never linked without the
+ * desk's confirmation.
  */
 const KEY = "care_abdm_fe:pending_abha_link";
 const TTL_MS = 30 * 60 * 1000; // an ABHA desk session lives 30 minutes
