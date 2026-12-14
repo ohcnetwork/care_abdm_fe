@@ -54,34 +54,74 @@ export function OtpField({
   );
 }
 
+/** NHA's text for a third resend (CRT_ABHA_106, VRFY_ABHA_304, VRFY_ABHA_405), shown as written. */
+export const RESEND_LIMIT_MESSAGE =
+  "Maximum OTP resend attempts reached. Please try again after 30 mins";
+
+/**
+ * Resend for an OTP. With `limit` (every ABHA OTP: NHA allows 2 resends, 60 s apart) it shows
+ * the counter, and a press past the limit shows NHA's message without calling `onResend`;
+ * `used` and `availableAt` come from the server's session, which enforces the same rule.
+ * Without `limit` it is the plain 60-second timer the other ABDM flows use.
+ */
 export function ResendTimer({
   seconds = 60,
   onResend,
   disabled,
   resetKey,
+  limit,
+  used = 0,
+  availableAt,
 }: {
   seconds?: number;
   onResend: () => void;
   disabled?: boolean;
   resetKey: string;
+  limit?: number;
+  used?: number;
+  /** ISO time the next resend is allowed (from the session); overrides `seconds`. */
+  availableAt?: string | null;
 }) {
   const { t } = useTranslation();
-  const [left, setLeft] = useState(seconds);
+  const startLeft = () => {
+    if (!availableAt) return seconds;
+    const ms = new Date(availableAt).getTime() - Date.now();
+    return Number.isFinite(ms) ? Math.max(Math.ceil(ms / 1000), 0) : seconds;
+  };
+  const [left, setLeft] = useState(startLeft);
+  const [limitHit, setLimitHit] = useState(false);
   useEffect(() => {
-    setLeft(seconds);
+    setLeft(startLeft());
+    setLimitHit(false);
     const id = setInterval(() => setLeft((s) => (s > 0 ? s - 1 : 0)), 1000);
     return () => clearInterval(id);
-  }, [seconds, resetKey]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seconds, resetKey, availableAt, used]);
+  const exhausted = limit !== undefined && used >= limit;
   return (
-    <Button
-      type="button"
-      variant="link"
-      size="xs"
-      disabled={disabled || left > 0}
-      onClick={onResend}
-      className="text-muted-foreground"
-    >
-      {left > 0 ? t("abdm_resend_in", { seconds: left }) : t("abdm_resend_otp")}
-    </Button>
+    <div className="flex flex-col items-center gap-1">
+      <Button
+        type="button"
+        variant="link"
+        size="xs"
+        disabled={disabled || left > 0}
+        onClick={() => (exhausted ? setLimitHit(true) : onResend())}
+        className="text-muted-foreground"
+      >
+        {left > 0
+          ? t("abdm_resend_in", { seconds: left })
+          : t("abdm_resend_otp")}
+      </Button>
+      {limit !== undefined && (
+        <span className="text-muted-foreground text-xs" aria-live="polite">
+          {t("abdm_resend_counter", { used, limit })}
+        </span>
+      )}
+      {limitHit && (
+        <span className="text-destructive text-center text-xs" role="alert">
+          {RESEND_LIMIT_MESSAGE}
+        </span>
+      )}
+    </div>
   );
 }

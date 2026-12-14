@@ -2,6 +2,7 @@ import AbhaWizard, {
   type AbhaWizardResult,
   formatAbhaNumber,
 } from "@/components/abdm/abha-wizard";
+import AbhaAlreadyLinked from "@/components/abdm/abha-already-linked";
 import ScanShareDialog from "@/components/abdm/scan-share-dialog";
 import PluginComponent from "@/components/common/plugin-component";
 import { Button } from "@/components/ui/button";
@@ -17,7 +18,8 @@ import { useState } from "react";
  *
  * Front-desk use case: the patient hands over an ABHA card / knows their ABHA
  * address / has their ABDM mobile. We log them into ABDM (OTP), then:
- *  - if a Care patient already carries that ABHA -> open them (no duplicate),
+ *  - if a Care patient already carries that ABHA -> NHA's "already linked" message, the ABHA
+ *    and CARE details side by side, and open them (no duplicate, no "register as new"),
  *  - otherwise -> registration form, prefilled from the ABHA profile via
  *    `?abdm_txn=<txnId>` (consumed by patient-registration-form.tsx).
  * The ABHA number is never typed into Care's own search box: it is verified by
@@ -81,26 +83,11 @@ export default function AbdmPatientSearchActions({
         onComplete={() => undefined}
         renderDone={(r) => {
           const existing = r.existingPatient;
+          // One ABHA, one beneficiary: an ABHA already linked here opens that patient. No
+          // "register as new" (TAGGING_UNIQUEPATIENTID_UNIQUEABHANUMBER, VRFY_ABHA_308).
           return {
             body: existing ? (
-              <div className="rounded-lg border p-3 text-sm">
-                <div className="text-muted-foreground text-xs">
-                  {t("abdm_existing_patient")}
-                </div>
-                <div className="font-semibold">{existing.name}</div>
-                <div className="text-muted-foreground font-mono text-xs">
-                  {[
-                    existing.phone_number,
-                    existing.date_of_birth ??
-                      (existing.year_of_birth
-                        ? String(existing.year_of_birth)
-                        : null),
-                    existing.gender,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </div>
-              </div>
+              <AbhaAlreadyLinked result={r} patient={existing} />
             ) : (
               <p className="text-muted-foreground text-center text-sm">
                 {t("abdm_no_patient_for_abha", {
@@ -109,18 +96,9 @@ export default function AbdmPatientSearchActions({
               </p>
             ),
             footer: existing ? (
-              <>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => register(r)}
-                >
-                  <UserPlus /> {t("abdm_register_anyway")}
-                </Button>
-                <Button type="button" onClick={() => openPatient(existing.id)}>
-                  <UserRound /> {t("abdm_open_patient")}
-                </Button>
-              </>
+              <Button type="button" onClick={() => openPatient(existing.id)}>
+                <UserRound /> {t("abdm_open_patient")}
+              </Button>
             ) : (
               <Button type="button" onClick={() => register(r)}>
                 <UserPlus /> {t("abdm_register_with_abha")}

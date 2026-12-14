@@ -1,6 +1,6 @@
 import { formatAbhaNumber, relayMessage } from "@/components/abdm/abha-wizard";
 import { heroGhost } from "@/components/abdm/hero";
-import { OtpField } from "@/components/abdm/otp-field";
+import { OtpField, ResendTimer } from "@/components/abdm/otp-field";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -25,7 +25,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useTranslation } from "@/hooks/use-translation";
-import { abhaAccountRoutes, abhaFileUrl } from "@/lib/api/identity";
+import {
+  type BeAbhaSession,
+  abhaAccountRoutes,
+  abhaFileUrl,
+} from "@/lib/api/identity";
 import type { PatientAbhaStatus } from "@/lib/careApi";
 import { getHeaders, mutate, query } from "@/lib/request";
 import { cn } from "@/lib/utils";
@@ -192,7 +196,8 @@ export default function AbhaAccountActions({
 /** A lapsed X-token: the server asks for a new login (care_abdm_be `session_expired`-like codes). */
 function needsLogin(error: unknown) {
   const code = (error as { cause?: { code?: string } })?.cause?.code ?? "";
-  return /token|session|login|unauthor/i.test(code);
+  // `fresh_verification_required`: an account change needs the person present again (S2).
+  return /token|session|login|unauthor|verification/i.test(code);
 }
 
 function ErrorLine({
@@ -396,6 +401,10 @@ function OtpChangeDialog({
   const [otp, setOtp] = useState("");
   const [session, setSession] = useState<string>();
   const [info, setInfo] = useState<string>();
+  const [resendState, setResendState] = useState<{
+    count: number;
+    availableAt: string | null;
+  }>({ count: 0, availableAt: null });
 
   const request = useMutation({
     mutationFn: (body: { mobile?: string }) =>
@@ -411,6 +420,25 @@ function OtpChangeDialog({
       setSession(s.id);
       setInfo(s.message ?? undefined);
       setOtp("");
+      setResendState({
+        count: s.resend_count ?? 0,
+        availableAt: s.resend_available_at ?? null,
+      });
+    },
+  });
+  // Resend reuses the first send's txnId, at most twice, 60 s apart (care_abdm_be enforces it).
+  const resend = useMutation({
+    mutationFn: mutate(abhaAccountRoutes.resendAccountOtp, {
+      pathParams,
+      silent: true,
+    }),
+    onSuccess: (s: BeAbhaSession) => {
+      setInfo(s.message ?? undefined);
+      setOtp("");
+      setResendState({
+        count: s.resend_count ?? 0,
+        availableAt: s.resend_available_at ?? null,
+      });
     },
   });
   const verify = useMutation({
@@ -467,20 +495,18 @@ function OtpChangeDialog({
                 autoFocus
                 onEnter={() => verify.mutate({ session, otp })}
               />
-              <Button
-                type="button"
-                variant="link"
-                size="xs"
-                className="justify-self-start px-0"
-                disabled={request.isPending}
-                onClick={send}
-              >
-                {t("abdm_resend_otp")}
-              </Button>
+              <ResendTimer
+                resetKey={session}
+                disabled={request.isPending || resend.isPending}
+                limit={2}
+                used={resendState.count}
+                availableAt={resendState.availableAt}
+                onResend={() => resend.mutate({ session })}
+              />
             </div>
           )}
           <ErrorLine
-            error={request.error ?? verify.error}
+            error={request.error ?? resend.error ?? verify.error}
             onRelogin={onRelogin}
           />
         </div>
