@@ -1723,5 +1723,6 @@
   "abdm_record_field_price": "Price",
   "abdm_record_field_quantity": "Quantity",
   "abdm_record_field_total_gross": "Total (gross)",
-  "abdm_record_field_total_net": "Total (net)"
+  "abdm_record_field_total_net": "Total (net)",
+  "abdm_settings_nav": "ABDM"
 }

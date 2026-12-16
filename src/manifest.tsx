@@ -3,6 +3,7 @@ import { rememberFacility } from "@/lib/facility";
 import { Network } from "lucide-react";
 // Static: an override renders inside the host tree with no Suspense boundary of its own.
 import AddFacilitySheetOverride from "@/components/abdm/add-facility-sheet-override";
+import AbdmSettingsNavOverride from "@/components/abdm/settings-nav-override";
 
 // Slot names must match care_fe/src/pluginTypes.ts `SupportedPluginComponents`
 // (read 2026-09-09). Host mount points:
@@ -60,7 +61,8 @@ const manifest = {
   routes: {
     // The host attaches plugin routes to its router (care_fe lib/router/pluginRoutes.tsx): a path under
     // /facility/:facilityId/settings/ inherits the settings layout, so these pages open with the facility
-    // settings sidebar, where `settingsNavItems` puts the ABDM link. A path the host already has is skipped.
+    // settings sidebar, where the FacilitySettingsNav override adds the ABDM item. A path the host already
+    // has is skipped.
     // The host does not wrap a route node in Suspense, so the lazy page carries its own boundary.
     "/facility/:facilityId/settings/abdm": ({
       facilityId,
@@ -131,20 +133,18 @@ const manifest = {
       description:
         "ABDM: every new facility passes the registry choice (Add a facility wizard).",
     },
+    // The facility settings sidebar with an ABDM item after the core groups (the host nav is
+    // rendered unchanged through `__base`). Needs `FacilitySettingsNav` in the host's
+    // REACT_MFE_REGISTERED_COMPONENTS.
+    {
+      component: "FacilitySettingsNav",
+      replacement: AbdmSettingsNavOverride,
+      description: "ABDM: the facility's ABDM page in the settings sidebar.",
+    },
   ],
   // ADR-017: "My HPR ID" is a section of the user profile page, not a route. The host builds a
   // `userNavItems` entry into `/facility/:facilityId/users/:username/<url>` with no fallback
   // (care_fe nav-user.tsx:123-131), so outside a facility that link went to `/facility/undefined/`.
-  // Facility settings sidebar (care_fe facility-settings-nav.tsx): the host prefixes `url` with
-  // `/facility/<id>/`.
-  settingsNavItems: [
-    {
-      id: "facility.settings.abdm",
-      name: "ABDM",
-      url: "settings/abdm",
-      icon: <Network />,
-    },
-  ],
   adminNavItems: [
     {
       name: "ABDM",
