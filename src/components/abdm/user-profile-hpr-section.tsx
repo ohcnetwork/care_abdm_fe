@@ -3,6 +3,7 @@ import HpidCreateWizard from "@/components/abdm/hpid-create-wizard";
 import HprDocuments from "@/components/abdm/hpr-documents";
 import HprLoginDialog from "@/components/abdm/hpr-login-dialog";
 import HprRegisterForm from "@/components/abdm/hpr-register-form";
+import MemberHpidSheet from "@/components/abdm/member-hpid-sheet";
 import {
   HeroFact,
   HeroIcon,
@@ -74,6 +75,7 @@ import {
   LogIn,
   LogOut,
   MoreHorizontal,
+  Plus,
   RefreshCw,
   ShieldCheck,
   Unlink,
@@ -161,6 +163,32 @@ function RegistryFacts({
   );
 }
 
+/** One way to get an HPR ID: a heading, one line of help, and its buttons. */
+function HprOption({
+  icon,
+  title,
+  help,
+  children,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  help: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border p-3">
+      <p className="flex items-center gap-2 text-sm font-medium [&_svg]:size-4">
+        {icon}
+        {title}
+      </p>
+      <p className="text-muted-foreground text-xs">{help}</p>
+      <div className="mt-auto flex flex-wrap items-center gap-2">
+        {children}
+      </div>
+    </div>
+  );
+}
+
 export default function AbdmUserProfileSection({
   user,
   isOwnProfile,
@@ -217,7 +245,11 @@ export default function AbdmUserProfileSection({
   // Another person's profile: their linked HPR ID, for a facility admin, inside a facility only.
   if (!isOwnProfile)
     return user?.id ? (
-      <MemberHprSection userId={user.id} className={className} />
+      <MemberHprSection
+        userId={user.id}
+        name={user.username}
+        className={className}
+      />
     ) : null;
 
   const busy = session.isPending || info.isPending;
@@ -272,40 +304,51 @@ export default function AbdmUserProfileSection({
                 </CardTitle>
                 <CardDescription>{t("abdm_hpr_none_intro")}</CardDescription>
               </CardHeader>
-              <CardFooter className="flex flex-wrap items-center gap-2 border-t">
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={() => setLoginOpen(true)}
+              <CardContent className="grid gap-3 sm:grid-cols-2">
+                <HprOption
+                  icon={<Link2 />}
+                  title={t("abdm_hpr_option_link")}
+                  help={t("abdm_hpr_option_link_help")}
                 >
-                  <LogIn className="size-4" /> {t("abdm_hpr_link_existing")}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setSheet("create")}
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => setLoginOpen(true)}
+                  >
+                    <LogIn className="size-4" /> {t("abdm_hpr_option_login")}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setLinkOpen((o) => !o)}
+                  >
+                    <IdCard className="size-4" /> {t("abdm_hpr_option_enter_id")}
+                  </Button>
+                </HprOption>
+                <HprOption
+                  icon={<Plus />}
+                  title={t("abdm_hpr_option_create")}
+                  help={t("abdm_hpr_option_create_help")}
                 >
-                  <IdCard className="size-4" />{" "}
-                  {data.transaction
-                    ? t("abdm_hpr_create_continue")
-                    : t("abdm_hpr_create_new")}
-                </Button>
-                {data.transaction && (
-                  <Badge variant="warning" size="sm">
-                    {t(`abdm_hpid_status_${data.transaction.status}`)}
-                  </Badge>
-                )}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="ml-auto"
-                  onClick={() => setLinkOpen((o) => !o)}
-                >
-                  <Link2 className="size-4" /> {t("abdm_reg_link_by_id")}
-                </Button>
-              </CardFooter>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setSheet("create")}
+                  >
+                    <Plus className="size-4" />{" "}
+                    {data.transaction
+                      ? t("abdm_hpr_create_continue")
+                      : t("abdm_hpr_create_new")}
+                  </Button>
+                  {data.transaction && (
+                    <Badge variant="warning" size="sm">
+                      {t(`abdm_hpid_status_${data.transaction.status}`)}
+                    </Badge>
+                  )}
+                </HprOption>
+              </CardContent>
               {linkOpen && (
                 <CardContent className="border-t pt-4">
                   <LinkByIdForm onLinked={() => setLinkOpen(false)} />
@@ -1003,9 +1046,12 @@ function ContactEmail() {
  */
 function MemberHprSection({
   userId,
+  name,
   className,
 }: {
   userId: string;
+  /** The member's username, for the create sheet's title. */
+  name?: string;
   className?: string;
 }) {
   const { t } = useTranslation();
@@ -1026,6 +1072,8 @@ function MemberHprSection({
     retry: false,
   });
   const [error, setError] = useState<string>();
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
   const unlink = useMutation({
     mutationFn: () =>
       mutate(careApi.professionalUnlinkFor, { silent: true })({ user: userId }),
@@ -1070,10 +1118,48 @@ function MemberHprSection({
                   {t(`abdm_hpr_source_${p.source || "linked"}`)}
                 </p>
               ) : (
-                <LinkByIdForm
-                  userId={userId}
-                  onLinked={(next) => qc.setQueryData(key, next)}
-                />
+                <>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <HprOption
+                      icon={<Link2 />}
+                      title={t("abdm_hpr_option_link")}
+                      help={t("abdm_hpr_option_link_member_help")}
+                    >
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={linkOpen ? "default" : "outline"}
+                        onClick={() => setLinkOpen((o) => !o)}
+                      >
+                        <IdCard className="size-4" />{" "}
+                        {t("abdm_hpr_option_enter_id")}
+                      </Button>
+                    </HprOption>
+                    <HprOption
+                      icon={<Plus />}
+                      title={t("abdm_hpr_option_create")}
+                      help={t("abdm_hpr_option_create_member_help")}
+                    >
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setCreating(true)}
+                      >
+                        <Plus className="size-4" /> {t("abdm_hpr_create_new")}
+                      </Button>
+                    </HprOption>
+                  </div>
+                  {linkOpen && (
+                    <LinkByIdForm
+                      userId={userId}
+                      onLinked={(next) => {
+                        setLinkOpen(false);
+                        qc.setQueryData(key, next);
+                      }}
+                    />
+                  )}
+                </>
               )}
               {error && <span className="text-destructive text-xs">{error}</span>}
             </CardContent>
@@ -1097,6 +1183,16 @@ function MemberHprSection({
           </Card>
         </div>
       </section>
+      {creating && (
+        <MemberHpidSheet
+          userId={userId}
+          name={name ?? ""}
+          onClose={() => {
+            setCreating(false);
+            qc.invalidateQueries({ queryKey: key });
+          }}
+        />
+      )}
     </PluginComponent>
   );
 }

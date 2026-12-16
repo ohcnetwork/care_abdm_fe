@@ -1,8 +1,5 @@
-import HpidCreateWizard from "@/components/abdm/hpid-create-wizard";
-import {
-  errorMessage,
-  memberHpidQueryKey,
-} from "@/components/abdm/nhpr-shared";
+import MemberHpidSheet from "@/components/abdm/member-hpid-sheet";
+import { errorMessage } from "@/components/abdm/nhpr-shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -28,14 +25,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Sheet,
-  SheetBody,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -50,7 +39,6 @@ import careApi from "@/lib/careApi";
 import {
   type FacilityProfessional,
   type FacilityProfessionalStatus,
-  memberHpidState,
 } from "@/lib/api/registry";
 import { mutate, query } from "@/lib/request";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -235,8 +223,9 @@ export default function FacilityProfessionalsCard({
         />
       )}
       {creating && (
-        <CreateSheet
-          member={creating}
+        <MemberHpidSheet
+          userId={creating.user.id}
+          name={creating.user.name}
           onClose={() => {
             setCreating(null);
             reload();
@@ -317,52 +306,6 @@ function LinkDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  );
-}
-
-/** Create an HPR ID for the member with the HPID wizard (the member completes the Aadhaar OTP). */
-function CreateSheet({
-  member,
-  onClose,
-}: {
-  member: FacilityProfessional;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation();
-  const state = useQuery({
-    queryKey: memberHpidQueryKey(member.user.id),
-    queryFn: () => memberHpidState(member.user.id),
-  });
-  return (
-    <Sheet open onOpenChange={(o) => !o && onClose()}>
-      <SheetContent size="lg">
-        <SheetHeader>
-          <SheetTitle>
-            {t("abdm_professionals_create_title", { name: member.user.name })}
-          </SheetTitle>
-          <SheetDescription>
-            {t("abdm_professionals_create_help")}
-          </SheetDescription>
-        </SheetHeader>
-        <SheetBody>
-          {state.data ? (
-            <HpidCreateWizard
-              state={state.data}
-              embedded
-              member={{ userId: member.user.id }}
-              onDone={() => {
-                toast.success(
-                  t("abdm_professionals_linked", { name: member.user.name }),
-                );
-                onClose();
-              }}
-            />
-          ) : (
-            <Skeleton className="h-40 w-full" />
-          )}
-        </SheetBody>
-      </SheetContent>
-    </Sheet>
   );
 }
 

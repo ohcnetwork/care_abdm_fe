@@ -1722,5 +1722,13 @@
   "abdm_record_field_quantity": "Quantity",
   "abdm_record_field_total_gross": "Total (gross)",
   "abdm_record_field_total_net": "Total (net)",
-  "abdm_settings_nav": "ABDM"
+  "abdm_settings_nav": "ABDM",
+  "abdm_hpr_option_link": "Link an existing HPR ID",
+  "abdm_hpr_option_link_help": "Already registered with HPR? Log in to HPR to link it with a session (needed to register a facility or update your HPR profile), or enter the HPR ID to link it without logging in.",
+  "abdm_hpr_option_link_member_help": "The professional already has an HPR ID: enter their HPR number or HPR address. It is checked with HPR before it is linked.",
+  "abdm_hpr_option_login": "Log in to HPR",
+  "abdm_hpr_option_enter_id": "Enter HPR ID",
+  "abdm_hpr_option_create": "Create a new HPR ID",
+  "abdm_hpr_option_create_help": "No HPR ID yet? Create one with Aadhaar: you complete the OTP on the registry's page, then choose your HPR address and password.",
+  "abdm_hpr_option_create_member_help": "The professional has no HPR ID: create one with them present. They complete the Aadhaar OTP on the registry's page; the new ID is linked to their account."
 }
