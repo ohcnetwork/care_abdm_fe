@@ -117,7 +117,7 @@ type Props = {
   finishing?: boolean;
   finishLabel?: string;
   /** Rendered on the final step when the caller's own step failed (e.g. the link call). */
-  finishError?: string;
+  finishError?: React.ReactNode;
   /** Replace the default done-step body + footer (e.g. "open patient / register"). */
   renderDone?: (result: AbhaWizardResult) => {
     body?: React.ReactNode;
@@ -1045,11 +1045,14 @@ export default function AbhaWizard({
                 {finishLabel ?? t("abdm_linking")}
               </p>
             )}
-            {finishError && (
-              <p className="text-destructive text-center text-sm">
-                {finishError}
-              </p>
-            )}
+            {finishError &&
+              (typeof finishError === "string" ? (
+                <p className="text-destructive text-center text-sm">
+                  {finishError}
+                </p>
+              ) : (
+                finishError
+              ))}
             {customDone?.body}
           </div>
         )}

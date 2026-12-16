@@ -1,6 +1,9 @@
 import { formatAbhaNumber, relayMessage } from "@/components/abdm/abha-wizard";
 import { heroGhost } from "@/components/abdm/hero";
 import { OtpField } from "@/components/abdm/otp-field";
+import ProfilePhotoPicker, {
+  type PhotoChoice,
+} from "@/components/abdm/profile-photo-picker";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -16,6 +19,7 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -120,26 +124,37 @@ export default function AbhaAccountActions({
           {canWrite && (
             <>
               <DropdownMenuSeparator />
-              <DropdownMenuLabel>{t("abdm_update_abha")}</DropdownMenuLabel>
-              <DropdownMenuItem onClick={() => setOpen("profile")}>
-                <PencilLine /> {t("abdm_update_profile")}
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setOpen("mobile")}>
-                <Smartphone /> {t("abdm_change_mobile")}
-              </DropdownMenuItem>
-              {!status.kyc_verified && (
-                <DropdownMenuItem onClick={() => setOpen("kyc")}>
-                  <BadgeCheck /> {t("abdm_rekyc")}
+              {/* A label must sit inside a group: base-ui throws "MenuGroupContext is missing"
+                  otherwise, and the error boundary hides the whole ABHA card. */}
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>{t("abdm_update_abha")}</DropdownMenuLabel>
+                {/* Offered only when the server allows it: ABDM documents the update for a Child
+                    ABHA only, so for an adult it is refused unless the deployment turns it on. An
+                    adult's details change by re-KYC (below) instead. */}
+                {status.profile_update_allowed && (
+                  <DropdownMenuItem onClick={() => setOpen("profile")}>
+                    <PencilLine /> {t("abdm_update_profile")}
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem onClick={() => setOpen("mobile")}>
+                  <Smartphone /> {t("abdm_change_mobile")}
                 </DropdownMenuItem>
-              )}
+                {!status.kyc_verified && (
+                  <DropdownMenuItem onClick={() => setOpen("kyc")}>
+                    <BadgeCheck /> {t("abdm_rekyc")}
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuGroup>
               <DropdownMenuSeparator />
-              <DropdownMenuLabel>{t("abdm_programmes")}</DropdownMenuLabel>
-              <DropdownMenuItem onClick={() => setOpen("children")}>
-                <Baby /> {t("abdm_child_abha")}
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setOpen("benefits")}>
-                <Gift /> {t("abdm_benefits")}
-              </DropdownMenuItem>
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>{t("abdm_programmes")}</DropdownMenuLabel>
+                <DropdownMenuItem onClick={() => setOpen("children")}>
+                  <Baby /> {t("abdm_child_abha")}
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setOpen("benefits")}>
+                  <Gift /> {t("abdm_benefits")}
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 className="text-destructive"
@@ -192,7 +207,7 @@ export default function AbhaAccountActions({
 /** A lapsed X-token: the server asks for a new login (care_abdm_be `session_expired`-like codes). */
 function needsLogin(error: unknown) {
   const code = (error as { cause?: { code?: string } })?.cause?.code ?? "";
-  return /token|session|login|unauthor/i.test(code);
+  return /token|session|login|unauthor|verification/i.test(code);
 }
 
 function ErrorLine({
@@ -288,6 +303,7 @@ function ProfileDialog({
   const [name, setName] = useState(status.profile?.name ?? "");
   const [dob, setDob] = useState("");
   const [gender, setGender] = useState(status.profile?.gender ?? "");
+  const [photo, setPhoto] = useState<PhotoChoice>({ mode: "keep" });
   const save = useMutation({
     mutationFn: mutate(abhaAccountRoutes.updateProfile, {
       pathParams: { abhaId },
@@ -302,7 +318,8 @@ function ProfileDialog({
   const changed =
     (name.trim() && name.trim() !== status.profile?.name) ||
     !!dob ||
-    (gender && gender !== status.profile?.gender);
+    (gender && gender !== status.profile?.gender) ||
+    photo.mode === "new";
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-md">
@@ -310,67 +327,96 @@ function ProfileDialog({
           <DialogTitle>{t("abdm_update_profile")}</DialogTitle>
           <DialogDescription>{t("abdm_update_profile_help")}</DialogDescription>
         </DialogHeader>
-        <div className="grid gap-3">
-          <div className="grid gap-1.5">
-            <Label htmlFor="abdm-p-name">{t("abdm_name")}</Label>
-            <Input
-              id="abdm-p-name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
+        {/* The change is approved by the ABHA holder: an OTP verification of this ABHA in a desk
+            session that has not lapsed (care_abdm_be `authorize_account_change`). Without one, the
+            form is not shown; the OTP login comes first. */}
+        {!status.verified_session ? (
+          <div className="grid gap-3">
+            <p className="text-sm">{t("abdm_update_profile_verify_first")}</p>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={onClose}>
+                {t("abdm_cancel")}
+              </Button>
+              <Button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onRelogin();
+                }}
+              >
+                {t("abdm_verify_with_otp")}
+              </Button>
+            </DialogFooter>
           </div>
-          <div className="grid gap-1.5">
-            <Label htmlFor="abdm-p-dob">{t("abdm_date_of_birth")}</Label>
-            <Input
-              id="abdm-p-dob"
-              type="date"
-              value={dob}
-              max={new Date().toISOString().slice(0, 10)}
-              onChange={(e) => setDob(e.target.value)}
-            />
-          </div>
-          <div className="grid gap-1.5">
-            <Label>{t("abdm_gender")}</Label>
-            <div className="flex flex-wrap gap-1">
-              {GENDERS.map((g) => (
-                <Button
-                  key={g}
-                  type="button"
-                  size="xs"
-                  variant={gender === g ? "default" : "outline"}
-                  onClick={() => setGender(g)}
-                >
-                  {t(`abdm_gender_${g}`)}
-                </Button>
-              ))}
+        ) : (
+          <>
+            <div className="grid gap-3">
+              <div className="grid gap-1.5">
+                <Label htmlFor="abdm-p-name">{t("abdm_name")}</Label>
+                <Input
+                  id="abdm-p-name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="abdm-p-dob">{t("abdm_date_of_birth")}</Label>
+                <Input
+                  id="abdm-p-dob"
+                  type="date"
+                  value={dob}
+                  max={new Date().toISOString().slice(0, 10)}
+                  onChange={(e) => setDob(e.target.value)}
+                />
+              </div>
+              <div className="grid gap-1.5">
+                <Label>{t("abdm_gender")}</Label>
+                <div className="flex flex-wrap gap-1">
+                  {GENDERS.map((g) => (
+                    <Button
+                      key={g}
+                      type="button"
+                      size="xs"
+                      variant={gender === g ? "default" : "outline"}
+                      onClick={() => setGender(g)}
+                    >
+                      {t(`abdm_gender_${g}`)}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+              <ProfilePhotoPicker value={photo} onChange={setPhoto} />
+              <ErrorLine error={save.error} onRelogin={onRelogin} />
             </div>
-          </div>
-          <ErrorLine error={save.error} onRelogin={onRelogin} />
-        </div>
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={onClose}>
-            {t("abdm_cancel")}
-          </Button>
-          <Button
-            type="button"
-            disabled={!changed || save.isPending}
-            onClick={() =>
-              save.mutate({
-                name:
-                  name.trim() && name.trim() !== status.profile?.name
-                    ? name.trim()
-                    : undefined,
-                date_of_birth: dob || undefined,
-                gender:
-                  gender && gender !== status.profile?.gender
-                    ? gender
-                    : undefined,
-              })
-            }
-          >
-            {t("abdm_save")}
-          </Button>
-        </DialogFooter>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={onClose}>
+                {t("abdm_cancel")}
+              </Button>
+              <Button
+                type="button"
+                disabled={!changed || save.isPending}
+                onClick={() =>
+                  save.mutate({
+                    name:
+                      name.trim() && name.trim() !== status.profile?.name
+                        ? name.trim()
+                        : undefined,
+                    date_of_birth: dob || undefined,
+                    gender:
+                      gender && gender !== status.profile?.gender
+                        ? gender
+                        : undefined,
+                    profile_photo:
+                      photo.mode === "new" ? photo.base64 : undefined,
+                    keep_photo: photo.mode === "keep",
+                  })
+                }
+              >
+                {t("abdm_save")}
+              </Button>
+            </DialogFooter>
+          </>
+        )}
       </DialogContent>
     </Dialog>
   );

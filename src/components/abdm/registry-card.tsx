@@ -1073,7 +1073,7 @@ export default function RegistryCard({
               size="sm"
               variant={onboardingOpen ? "default" : "outline"}
               onClick={() =>
-                navigate(`/facility/${facilityId}/abdm/hfr/register`)
+                navigate(`/facility/${facilityId}/settings/abdm/hfr/register`)
               }
             >
               <Building2 className="size-4" />

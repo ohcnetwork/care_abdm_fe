@@ -246,7 +246,6 @@ export type AbdmDevModule =
 
 export type AbdmDevStatus = {
   enabled: boolean;
-  setting: string;
   redaction: string;
   hosts?: {
     gateway: string;
@@ -931,6 +930,16 @@ export type PatientAbhaStatus = {
   > | null;
   /** True when a user session exists or can be refreshed server-side (R-token). */
   card_available: boolean;
+  /**
+   * Whether "Update profile" may be offered for this adult ABHA. ABDM documents the profile PATCH
+   * for a Child ABHA only; care_abdm_be refuses the adult use unless ABDM_ABHA_ADULT_PROFILE_UPDATE.
+   */
+  profile_update_allowed?: boolean;
+  /**
+   * Whether this user verified the ABHA (OTP, face or biometric) in a desk session that has not
+   * lapsed. care_abdm_be refuses account changes without one (`fresh_verification_required`).
+   */
+  verified_session?: boolean;
 };
 
 /**

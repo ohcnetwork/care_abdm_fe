@@ -41,6 +41,8 @@ export type BeAbhaNumber = {
   status: string;
   patient: string | null;
   session_available: boolean;
+  profile_update_allowed?: boolean;
+  verified_session?: boolean;
   patient_prefill: {
     name: string;
     gender: string;
@@ -184,6 +186,8 @@ export function toPatientStatus(
       kyc_verified: null,
       profile: null,
       card_available: false,
+      profile_update_allowed: false,
+      verified_session: false,
     };
   }
   return {
@@ -205,6 +209,8 @@ export function toPatientStatus(
       abhaStatus: a.status,
     },
     card_available: a.session_available,
+    profile_update_allowed: Boolean(a.profile_update_allowed),
+    verified_session: Boolean(a.verified_session),
   };
 }
 
@@ -460,7 +466,14 @@ export const abhaAccountRoutes = apiRoutes({
   updateProfile: {
     path: `${ACCOUNT}/update_profile/`,
     method: HttpMethod.POST,
-    TRequest: {} as { name?: string; date_of_birth?: string; gender?: string },
+    TRequest: {} as {
+      name?: string;
+      date_of_birth?: string;
+      gender?: string;
+      /** A new photo, base64 JPEG. Without it the current one is kept (`keep_photo`). */
+      profile_photo?: string;
+      keep_photo?: boolean;
+    },
     TResponse: {} as BeAbhaNumber,
     prepare: to(`${ACCOUNT}/update_profile/`),
   },

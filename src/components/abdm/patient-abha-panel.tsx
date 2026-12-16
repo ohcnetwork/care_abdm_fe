@@ -3,6 +3,11 @@ import AbhaWizard, {
   formatAbhaNumber,
   relayMessage,
 } from "@/components/abdm/abha-wizard";
+import AbhaMismatch from "@/components/abdm/abha-mismatch";
+import {
+  type AbhaMismatchDetail,
+  abhaMismatchFrom,
+} from "@/components/abdm/abha-mismatch-shared";
 import AbdmPatientRecordsSection from "@/components/abdm/patient-records-section";
 import AbhaAccountActions from "@/components/abdm/abha-account-actions";
 import DevFooter from "@/components/abdm/dev/dev-footer";
@@ -144,6 +149,7 @@ function useLinkAbha(patientId: string) {
   const qc = useQueryClient();
   const { t } = useTranslation();
   const [error, setError] = useState<string>();
+  const [mismatch, setMismatch] = useState<AbhaMismatchDetail | null>(null);
   const m = useMutation<
     NonNullable<typeof careApi.patientAbhaLink.TResponse>,
     unknown,
@@ -153,16 +159,22 @@ function useLinkAbha(patientId: string) {
       pathParams: { patientId },
       silent: true,
     }),
-    onMutate: () => setError(undefined),
+    onMutate: () => {
+      setError(undefined);
+      setMismatch(null);
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: abhaQueryKey(patientId) });
       // Host caches (PatientProfile.tsx:44, PatientHome.tsx:84) hold identifiers/extensions.
       qc.invalidateQueries({ queryKey: ["patient", patientId] });
       qc.invalidateQueries({ queryKey: ["patient-verify"] });
     },
-    onError: (e) => setError(relayMessage(e, t("abdm_error_generic"))),
+    onError: (e) => {
+      setMismatch(abhaMismatchFrom(e));
+      setError(relayMessage(e, t("abdm_error_generic")));
+    },
   });
-  return { ...m, error };
+  return { ...m, error, mismatch };
 }
 
 function CopyButton({
@@ -393,15 +405,19 @@ export function AbhaPanel({
               {t("abdm_not_linked_hint")}
             </p>
           )}
-          {link.error && (
-            <p
-              className={cn(
-                "mt-2 text-sm",
-                linked ? "text-red-200" : "text-destructive",
-              )}
-            >
-              {link.error}
-            </p>
+          {link.mismatch ? (
+            <AbhaMismatch detail={link.mismatch} className="mt-2" />
+          ) : (
+            link.error && (
+              <p
+                className={cn(
+                  "mt-2 text-sm",
+                  linked ? "text-red-200" : "text-destructive",
+                )}
+              >
+                {link.error}
+              </p>
+            )
           )}
         </div>
       </div>
@@ -412,7 +428,9 @@ export function AbhaPanel({
         defaultMobile={phoneNumber?.replace(/\D/g, "").slice(-10) ?? ""}
         onComplete={onComplete}
         finishing={link.isPending}
-        finishError={link.error}
+        finishError={
+          link.mismatch ? <AbhaMismatch detail={link.mismatch} /> : link.error
+        }
       />
       {card && (
         <AbhaCardDialog

@@ -1,4 +1,4 @@
-import { Command, Console, Dot } from "@/components/abdm/dev/console";
+import { Console, Dot } from "@/components/abdm/dev/console";
 import { DEV_ROUTE, useDeveloperMode } from "@/components/abdm/dev/dev-state";
 import { addFacilityPath, statusTone } from "@/components/abdm/nhpr-shared";
 import PageHeadTitle from "@/components/common/page-head-title";
@@ -251,25 +251,20 @@ function ServicesCell({ row }: { row: AbdmAdminFacilityRow }) {
  * 1 primary action, "Add a facility". Counts first, a filter when the list grows, then the table,
  * which scrolls sideways on a narrow screen instead of stretching a column.
  */
-/** ADR-018: the entry to the developer explorer, shown when ABDM_DEVELOPER_MODE is on; when off, the
- * card names the setting, so an administrator learns that the explorer exists. */
+/** ADR-018: the entry to the developer explorer. A superuser can always open it (care_abdm_be
+ * `dev/status` answers `enabled`), so on this superuser-only dashboard the card is always there. */
 function DeveloperCard() {
   const { t } = useTranslation();
   const mode = useDeveloperMode();
-  if (mode.isLoading) return null;
-  const setting = mode.status?.setting ?? "ABDM_DEVELOPER_MODE";
+  if (mode.isLoading || !mode.enabled) return null;
   return (
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Bug className="text-muted-foreground size-4" />
           {t("abdm_dev_title")}
-          <Badge
-            variant={mode.enabled ? "success" : "neutral"}
-            size="sm"
-            className="ml-auto"
-          >
-            {mode.enabled ? t("abdm_dev_card_on") : t("abdm_dev_card_off")}
+          <Badge variant="success" size="sm" className="ml-auto">
+            {t("abdm_dev_card_on")}
           </Badge>
         </CardTitle>
         <CardDescription>{t("abdm_dev_intro")}</CardDescription>
@@ -278,36 +273,25 @@ function DeveloperCard() {
         {/* The console skin, so the card previews the explorer it opens. */}
         <Console className="text-xs">
           <div className="flex flex-wrap items-center gap-2 border-b px-3 py-1.5">
-            <Dot
-              tone={mode.enabled ? "success" : "neutral"}
-              pulse={mode.enabled}
-            />
+            <Dot tone="success" pulse />
             <span className="font-semibold">abdm</span>
             <span className="text-muted-foreground">/</span>
             <span>developer</span>
             <span className="text-muted-foreground ml-auto">
-              {mode.enabled ? t("abdm_dev_card_on") : t("abdm_dev_card_off")}
+              {t("abdm_dev_card_on")}
             </span>
           </div>
-          {mode.enabled ? (
-            <div className="flex flex-wrap items-center gap-3 p-3">
-              <span className="text-muted-foreground min-w-0 flex-1 [overflow-wrap:anywhere]">
-                {t("abdm_dev_redaction_badge")} · {DEV_ROUTE}
-              </span>
-              {/* A full page load: /admin/* and the app routes are 2 layouts (findings J7). */}
-              <Button asChild size="sm" className="font-mono text-xs">
-                <a href={DEV_ROUTE}>
-                  <Bug className="size-3.5" /> {t("abdm_dev_card_open")}
-                </a>
-              </Button>
-            </div>
-          ) : (
-            <Command
-              command={`${setting}=true`}
-              note={t("abdm_dev_off_how")}
-              className="rounded-none border-0"
-            />
-          )}
+          <div className="flex flex-wrap items-center gap-3 p-3">
+            <span className="text-muted-foreground min-w-0 flex-1 [overflow-wrap:anywhere]">
+              {t("abdm_dev_redaction_badge")} · {DEV_ROUTE}
+            </span>
+            {/* A full page load: /admin/* and the app routes are 2 layouts (findings J7). */}
+            <Button asChild size="sm" className="font-mono text-xs">
+              <a href={DEV_ROUTE}>
+                <Bug className="size-3.5" /> {t("abdm_dev_card_open")}
+              </a>
+            </Button>
+          </div>
         </Console>
       </CardContent>
     </Card>
@@ -445,7 +429,7 @@ function FacilitiesCard({ rows }: { rows: AbdmAdminFacilityRow[] }) {
                     </TableCell>
                     <TableCell className="text-right align-top">
                       <a
-                        href={`/facility/${row.id}/abdm/setup`}
+                        href={`/facility/${row.id}/settings/abdm`}
                         className="text-primary text-xs whitespace-nowrap underline-offset-4 hover:underline"
                       >
                         {t("abdm_open_setup")}

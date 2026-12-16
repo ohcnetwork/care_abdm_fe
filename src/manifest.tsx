@@ -58,11 +58,30 @@ const AbdmAddFacilityWizard = lazy(
 const manifest = {
   plugin: "care-abdm-fe",
   routes: {
-    // The host merges plug routes into its router
-    // (care_fe/src/Routers/AppRouter.tsx:104-115) and host routes win on a
-    // collision. This path stays clear of /facility/:facilityId/settings*,
-    // which the host claims. The host does not wrap a route node in Suspense,
-    // so the lazy page carries its own boundary.
+    // The host attaches plugin routes to its router (care_fe lib/router/pluginRoutes.tsx): a path under
+    // /facility/:facilityId/settings/ inherits the settings layout, so these pages open with the facility
+    // settings sidebar, where `settingsNavItems` puts the ABDM link. A path the host already has is skipped.
+    // The host does not wrap a route node in Suspense, so the lazy page carries its own boundary.
+    "/facility/:facilityId/settings/abdm": ({
+      facilityId,
+    }: {
+      facilityId: string;
+    }) => (
+      <Suspense fallback={null}>
+        <AbdmFacilitySetupPage facilityId={facilityId} />
+      </Suspense>
+    ),
+    // ADR-015 (M4): the HFR onboarding wizard, also in the settings workspace.
+    "/facility/:facilityId/settings/abdm/hfr/register": ({
+      facilityId,
+    }: {
+      facilityId: string;
+    }) => (
+      <Suspense fallback={null}>
+        <AbdmHfrOnboardingWizard facilityId={facilityId} />
+      </Suspense>
+    ),
+    // The old paths, kept so bookmarks and printed links still open the pages.
     "/facility/:facilityId/abdm/setup": ({
       facilityId,
     }: {
@@ -72,8 +91,6 @@ const manifest = {
         <AbdmFacilitySetupPage facilityId={facilityId} />
       </Suspense>
     ),
-    // ADR-015 (M4). The HFR onboarding wizard stays outside the host's
-    // /facility/:facilityId/settings* prefix, like the setup page.
     "/facility/:facilityId/abdm/hfr/register": ({
       facilityId,
     }: {
@@ -90,7 +107,7 @@ const manifest = {
         <AbdmAddFacilityWizard />
       </Suspense>
     ),
-    // The developer explorer (care_abdm_be ABDM_DEVELOPER_MODE). `?facility=` scopes it to one
+    // The developer explorer: always open to superusers. `?facility=` scopes it to one
     // facility: what a facility's ABDM manager sees; superusers may leave it off.
     "/abdm/developer": () => (
       <Suspense fallback={null}>
@@ -118,6 +135,16 @@ const manifest = {
   // ADR-017: "My HPR ID" is a section of the user profile page, not a route. The host builds a
   // `userNavItems` entry into `/facility/:facilityId/users/:username/<url>` with no fallback
   // (care_fe nav-user.tsx:123-131), so outside a facility that link went to `/facility/undefined/`.
+  // Facility settings sidebar (care_fe facility-settings-nav.tsx): the host prefixes `url` with
+  // `/facility/<id>/`.
+  settingsNavItems: [
+    {
+      id: "facility.settings.abdm",
+      name: "ABDM",
+      url: "settings/abdm",
+      icon: <Network />,
+    },
+  ],
   adminNavItems: [
     {
       name: "ABDM",

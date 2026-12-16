@@ -516,7 +516,7 @@ export default function AddFacilityWizard() {
                           })}{" "}
                           <a
                             className="underline"
-                            href={`/facility/${picked.alreadyLinked.id}/abdm/setup`}
+                            href={`/facility/${picked.alreadyLinked.id}/settings/abdm`}
                           >
                             {t("abdm_open_setup")}
                           </a>
@@ -799,7 +799,7 @@ export default function AddFacilityWizard() {
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={() => navigate(`/facility/${facilityId}/abdm/setup`)}
+                  onClick={() => navigate(`/facility/${facilityId}/settings/abdm`)}
                 >
                   {t("abdm_open_setup")}
                 </Button>

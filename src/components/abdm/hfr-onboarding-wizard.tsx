@@ -29,12 +29,18 @@ import type { BeOnboardingPrefill, HfrState } from "@/lib/api/registry";
 import { mutate, query } from "@/lib/request";
 import { cn } from "@/lib/utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Building2, CheckCircle2, CircleDashed, Loader2 } from "lucide-react";
+import {
+  Building2,
+  CheckCircle2,
+  CircleDashed,
+  Loader2,
+  LocateFixed,
+} from "lucide-react";
 import { navigate } from "raviger";
 import { Fragment, useEffect, useMemo, useState } from "react";
 
 /**
- * HFR onboarding wizard (ADR-015, M4 journey 3), at /facility/:facilityId/abdm/hfr/register.
+ * HFR onboarding wizard (ADR-015, M4 journey 3), at /facility/:facilityId/settings/abdm/hfr/register.
  * Five calls in a fixed order: dedup, basic (creates the tracking id), additional, detailed, submit.
  * Basic and submit need the manager's HPR token, so the page opens the HPR login first. Every
  * coded field is a master pick (registries/nhpr/hfr §Codes, not names). The plug relays the
@@ -54,6 +60,67 @@ const DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
 const YES_NO = ["Y", "N"];
 
 const Field = NhprField;
+
+/**
+ * Fills latitude and longitude from the browser's location. The prefill already copies the CARE
+ * facility's own coordinates when it has them; this is for a facility that has none, used on site.
+ */
+function GeoLocate({
+  onLocate,
+}: {
+  onLocate: (latitude: string, longitude: string) => void;
+}) {
+  const { t } = useTranslation();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const supported = typeof navigator !== "undefined" && !!navigator.geolocation;
+
+  const locate = () => {
+    setBusy(true);
+    setError("");
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        setBusy(false);
+        onLocate(String(coords.latitude), String(coords.longitude));
+      },
+      (err) => {
+        setBusy(false);
+        setError(
+          err.code === err.PERMISSION_DENIED
+            ? t("abdm_hfr_geo_denied")
+            : t("abdm_hfr_geo_failed"),
+        );
+      },
+      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 0 },
+    );
+  };
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={!supported || busy}
+        onClick={locate}
+      >
+        {busy ? <Loader2 className="animate-spin" /> : <LocateFixed />}
+        {t("abdm_hfr_use_current_location")}
+      </Button>
+      <span
+        className={cn(
+          "text-xs",
+          error ? "text-destructive" : "text-muted-foreground",
+        )}
+      >
+        {error ||
+          (supported
+            ? t("abdm_hfr_geo_help")
+            : t("abdm_hfr_geo_unsupported"))}
+      </span>
+    </div>
+  );
+}
 
 function Text({
   id,
@@ -439,6 +506,12 @@ export default function HfrOnboardingWizard({
   // Detailed step, observed 2026-09-21: the total must equal the sum of these 6 bed counts (ICU
   // beds are not in the sum), and every system of medicine chosen in the basic step needs its
   // specialities. Checked here, before the call.
+  // Type of service is a comma list of IPD, DAY and OPD. With OPD alone HFR takes no bed counts.
+  const services = String(basic.typeOfServiceCode ?? "")
+    .split(",")
+    .map((c) => c.trim())
+    .filter(Boolean);
+  const opdOnly = services.length === 1 && services[0] === "OPD";
   const infraNow = (detailed.medicalInfrastructure as Json) ?? {};
   const bedSum = BED_SUM_FIELDS.reduce(
     (sum, k) => sum + (Number(infraNow[k]) || 0),
@@ -480,7 +553,7 @@ export default function HfrOnboardingWizard({
                 variant="ghost"
                 size="sm"
                 className="ml-auto"
-                onClick={() => navigate(`/facility/${facilityId}/abdm/setup`)}
+                onClick={() => navigate(`/facility/${facilityId}/settings/abdm`)}
               >
                 {t("abdm_open_setup")}
               </Button>
@@ -952,6 +1025,15 @@ export default function HfrOnboardingWizard({
                       }
                     />
                   </Field>
+                  <GeoLocate
+                    onLocate={(lat, lon) => {
+                      setAddress("latitude", shortenCoordinate(lat, "latitude"));
+                      setAddress(
+                        "longitude",
+                        shortenCoordinate(lon, "longitude"),
+                      );
+                    }}
+                  />
                 </div>
 
                 <h3 className="text-sm font-semibold">
@@ -1256,6 +1338,14 @@ export default function HfrOnboardingWizard({
                   );
                 })}
 
+                {/* HFR refuses bed counts for an OPD-only facility ("Medical Infrastructure are not
+                  required for TypeOfService - OPD"), so the section is left out and not sent. */}
+                {opdOnly ? (
+                  <p className="text-muted-foreground rounded-md border p-3 text-xs">
+                    {t("abdm_hfr_infrastructure_opd_only")}
+                  </p>
+                ) : (
+                <>
                 <h3 className="text-sm font-semibold">
                   {t("abdm_hfr_infrastructure")}
                 </h3>
@@ -1327,6 +1417,8 @@ export default function HfrOnboardingWizard({
                     </Field>
                   ))}
                 </div>
+                </>
+                )}
 
                 {Boolean(general.hasPharmacy) &&
                   general.hasPharmacy !== "N" && (
@@ -1478,15 +1570,14 @@ export default function HfrOnboardingWizard({
                   className="ml-auto"
                   disabled={busy || !onboarding?.trackingId}
                   onClick={() => {
-                    const payload: Json = {
-                      specialities,
-                      medicalInfrastructure: Object.fromEntries([
+                    const payload: Json = { specialities };
+                    if (!opdOnly)
+                      payload.medicalInfrastructure = Object.fromEntries([
                         ...[...BED_SUM_FIELDS, ...OTHER_COUNT_FIELDS].map(
                           (k) => [k, Number(infra[k]) || 0],
                         ),
                         ["totalNumberOfBeds", bedSum],
-                      ]),
-                    };
+                      ]);
                     if (general.hasPharmacy && general.hasPharmacy !== "N")
                       payload.pharmacyDetails = pharmacy;
                     if (general.hasBloodBank && general.hasBloodBank !== "N")
@@ -1575,7 +1666,7 @@ export default function HfrOnboardingWizard({
                     size="sm"
                     className="ml-auto"
                     onClick={() =>
-                      navigate(`/facility/${facilityId}/abdm/setup`)
+                      navigate(`/facility/${facilityId}/settings/abdm`)
                     }
                   >
                     {t("abdm_open_setup")}

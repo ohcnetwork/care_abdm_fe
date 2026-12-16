@@ -11,6 +11,12 @@ import { useQuery } from "@tanstack/react-query";
 /** Shared, non-component exports of the M4 components (ADR-015). */
 
 export const hprQueryKey = ["abdm", "me", "hpr"];
+/** The HPID wizard state of one member's journey (facility admins). */
+export const memberHpidQueryKey = (userId: string) => [
+  "abdm",
+  "hpid-member",
+  userId,
+];
 
 export const selectClass =
   "border-input dark:bg-input/30 h-12 w-full rounded-md border bg-transparent px-3 py-1 text-base shadow-2xs outline-none disabled:cursor-not-allowed disabled:opacity-50 md:h-10 md:px-2.5 md:text-sm";

@@ -2,6 +2,7 @@ import {
   embeddedCard,
   errorMessage,
   hprQueryKey,
+  memberHpidQueryKey,
 } from "@/components/abdm/nhpr-shared";
 import MasterSelect from "@/components/abdm/master-select";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -47,8 +48,14 @@ export default function HpidCreateWizard({
   state,
   embedded,
   onDone,
+  member,
 }: {
   state: HprState;
+  /**
+   * Create the HPR ID for this facility member instead of the caller (facility admins). The member
+   * is present and completes the Aadhaar OTP; the journey is held apart from the caller's own.
+   */
+  member?: { userId: string };
   /** True when a sheet holds this wizard: the sheet header carries the title (ADR-017). */
   embedded?: boolean;
   /** The sheet closes itself when the registry gives the HPR ID (ADR-017). */
@@ -56,6 +63,7 @@ export default function HpidCreateWizard({
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
+  const stateKey = member ? memberHpidQueryKey(member.userId) : hprQueryKey;
   const txn = state.transaction;
   const [error, setError] = useState<string>();
   const [mobile, setMobile] = useState("");
@@ -76,17 +84,22 @@ export default function HpidCreateWizard({
     { action: Action; body?: Record<string, unknown> }
   >({
     mutationFn: ({ action, body }) =>
-      mutate(careApi.hpidCreate, { pathParams: { action }, silent: true })(
-        body ?? {},
-      ),
+      member
+        ? mutate(careApi.hpidCreateForMember, {
+            pathParams: { action, userId: member.userId },
+            silent: true,
+          })(body ?? {})
+        : mutate(careApi.hpidCreate, { pathParams: { action }, silent: true })(
+            body ?? {},
+          ),
     onMutate: () => setError(undefined),
     onSuccess: (next) => {
-      qc.setQueryData(hprQueryKey, next);
+      qc.setQueryData(stateKey, next);
       if (next.profile) onDone?.();
     },
     onError: (e) => {
       // care_abdm_be answers the error alone; read the state back (an expired journey drops out).
-      qc.invalidateQueries({ queryKey: hprQueryKey });
+      qc.invalidateQueries({ queryKey: stateKey });
       setError(errorMessage(e, t("abdm_hpid_failed")));
     },
   });

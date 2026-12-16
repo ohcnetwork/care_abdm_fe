@@ -484,6 +484,30 @@ type CareUser = { username?: string; first_name?: string; last_name?: string };
  * The profile section's state: the saved professional record plus the journeys in progress.
  * `given`: the professional already read (null: none linked), else it is read here.
  */
+/** The HPR profile the screens read, from the BE professional row. */
+function profileOf(
+  professional: BeProfessional | null,
+  registeredAt: string | null = null,
+): HprProfile | null {
+  const d = professional?.hpr_details ?? {};
+  return professional
+      ? {
+          hprId: professional.hpr_address || str(d.hprId),
+          hprIdNumber: formatHprNumber(professional.hpr_id),
+          name: professional.name,
+          categoryCode: str(d.categoryId ?? d.hpCategoryCode ?? ""),
+          subCategoryCode: str(d.subCategoryId ?? d.hpSubCategoryCode ?? ""),
+          role: roleOf(d),
+          source: professional.source || "linked",
+          account: d,
+          registeredAt,
+          verifiedAt: professional.verified_at,
+          professional: { info: d },
+          verified: professional.verified,
+        }
+      : null;
+}
+
 export async function hprState(given?: BeProfessional | null): Promise<HprState> {
   const [professional, me] = await Promise.all([
     given === undefined ? ownProfessional() : Promise.resolve(given),
@@ -500,27 +524,11 @@ export async function hprState(given?: BeProfessional | null): Promise<HprState>
     save(HPID_KEY, null);
     hpid = null;
   }
-  const d = professional?.hpr_details ?? {};
   const registeredAt = professional
     ? load<string>(REGISTERED_KEY + professional.hpr_id, "local")
     : null;
   return {
-    profile: professional
-      ? {
-          hprId: professional.hpr_address || str(d.hprId),
-          hprIdNumber: formatHprNumber(professional.hpr_id),
-          name: professional.name,
-          categoryCode: str(d.categoryId ?? d.hpCategoryCode ?? ""),
-          subCategoryCode: str(d.subCategoryId ?? d.hpSubCategoryCode ?? ""),
-          role: roleOf(d),
-          source: professional.source || "linked",
-          account: d,
-          registeredAt,
-          verifiedAt: professional.verified_at,
-          professional: { info: d },
-          verified: professional.verified,
-        }
-      : null,
+    profile: profileOf(professional ?? null, registeredAt),
     session: {
       active: Boolean(professional?.logged_in),
       expiresAt: professional?.session_expires_at ?? null,
@@ -543,6 +551,67 @@ export async function hprState(given?: BeProfessional | null): Promise<HprState>
       councilRegistration: "",
     },
   };
+}
+
+
+// ---- another member's HPR ID (facility admins) ---------------------------------------------------
+
+export type FacilityProfessionalStatus = "active" | "expired" | "linked" | "not_linked";
+
+/** `GET registry/professional/members/`: one row per member of the facility. */
+export type FacilityProfessional = {
+  user: { id: string; username: string; name: string; user_type: string };
+  departments: string[];
+  roles: string[];
+  status: FacilityProfessionalStatus;
+  professional: BeProfessional | null;
+};
+
+/** The member's HPID journey is held apart from the caller's own (one per member). */
+const memberHpidKey = (userId: string) => `${HPID_KEY}:${userId}`;
+
+/** The HPID wizard's state for a member's journey: the held session and, once created, the profile. */
+export async function memberHpidState(
+  userId: string,
+  professional: BeProfessional | null = null,
+): Promise<HprState> {
+  let held = load<HpidHeld>(memberHpidKey(userId));
+  if (held && (!live(held.session) || professional)) {
+    save(memberHpidKey(userId), null);
+    held = null;
+  }
+  return {
+    profile: profileOf(professional),
+    session: { active: false, expiresAt: null, method: "" },
+    pendingLogin: null,
+    transaction: toTransaction(held),
+    loginMethods: ["password", "aadhaar_otp", "mobile_otp"],
+    roles: HPR_ROLES,
+    careUser: { username: "", name: "", councilRegistration: "" },
+  };
+}
+
+/** The BE call for one step of a member's HPID journey (see `hpidCreateForMember`). */
+function prepareMemberHpid(call: PreparedCall, userId: string): PreparedCall {
+  const session = load<HpidHeld>(memberHpidKey(userId))?.session.id;
+  switch (call.pathParams.action) {
+    case "start":
+      return to(`${HPID}/generate_link/`, { map: () => ({ user: userId }) })(call);
+    case "poll":
+      return to(`${HPID}/status/`, { method: HttpMethod.GET, map: () => ({ session }) })(call);
+    case "mobile":
+      return to(`${HPID}/mobile/`, { map: (b) => ({ session, mobile: b.mobile }) })(call);
+    case "mobile-verify":
+      return to(`${HPID}/verify_mobile_otp/`, { map: (b) => ({ session, otp: b.otp }) })(call);
+    case "suggestions":
+      return to(`${HPID}/suggestions/`, { method: HttpMethod.GET, map: () => ({ session }) })(call);
+    case "finish":
+      return to(`${HPID}/create_hpr_id/`, { map: (b) => ({ ...b, session }) })(call);
+    default:
+      // cancel: drop the held journey and read the member back.
+      save(memberHpidKey(userId), null);
+      return to(PROFESSIONAL, { method: HttpMethod.GET, map: () => ({ user: userId }) })(call);
+  }
 }
 
 /** A journey answer is a session (it has `kind` and `step`). */
@@ -1386,6 +1455,63 @@ export const registryRoutes = apiRoutes({
       }
       const list = (r as { results?: BeProfessional[] } | null)?.results;
       return hprState(list ? (list[0] ?? null) : undefined);
+    },
+  },
+  /** Every member of the facility with their HPR ID state (facility admins). */
+  facilityProfessionals: {
+    path: "/registry/professional/members/",
+    method: HttpMethod.GET,
+    TResponse: {} as FacilityProfessional[],
+    prepare: to(`${PROFESSIONAL}members/`),
+    transform: (r: { results?: FacilityProfessional[] }) => r.results ?? [],
+  },
+  /**
+   * HPID creation for a member, started by a facility admin (the member completes the Aadhaar
+   * OTP). Same steps as `hpidCreate`; the session is held per member, the facility always sent.
+   */
+  hpidCreateForMember: {
+    path: "/registry/hpid/aadhaar/{action}/member/{userId}",
+    method: HttpMethod.POST,
+    TRequest: {} as Partial<AbdmHpidFinishBody> & { mobile?: string; otp?: string },
+    TResponse: {} as HprState,
+    prepare: (call) => {
+      const userId = String(call.pathParams.userId);
+      const prepared = prepareMemberHpid(call, userId);
+      // `to` drops pathParams; the transform needs the member and the facility back.
+      const facility = String(
+        (prepared.body as Data | undefined)?.facility ?? prepared.query.facility ?? "",
+      );
+      return { ...prepared, pathParams: { userId, facilityId: facility } };
+    },
+    transform: (r: unknown, call) => {
+      const userId = String(call.pathParams.userId);
+      const facilityId = String(call.pathParams.facilityId);
+      if (isSession(r)) {
+        const prev = load<HpidHeld>(memberHpidKey(userId));
+        const otpSentAt =
+          r.step === "mobile_otp_sent"
+            ? (prev?.session.step === "mobile_otp_sent" && prev.otpSentAt) || new Date().toISOString()
+            : r.step === "aadhaar_verified"
+              ? null
+              : (prev?.otpSentAt ?? null);
+        save(memberHpidKey(userId), { session: r, otpSentAt });
+        // An existing HPR account found on Aadhaar is linked by the server: read the member back.
+        if (r.step === "completed") {
+          return be<{ results: BeProfessional[] }>(
+            HttpMethod.GET,
+            PROFESSIONAL,
+            { user: userId },
+            facilityId,
+          ).then((x) => memberHpidState(userId, x.results?.[0] ?? null));
+        }
+        return memberHpidState(userId);
+      }
+      if (call.path.endsWith("/create_hpr_id/")) {
+        save(memberHpidKey(userId), null);
+        return memberHpidState(userId, r as BeProfessional);
+      }
+      const list = (r as { results?: BeProfessional[] } | null)?.results;
+      return memberHpidState(userId, list ? (list[0] ?? null) : null);
     },
   },
   hprRegister: {

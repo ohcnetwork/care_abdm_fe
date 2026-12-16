@@ -1,4 +1,5 @@
 import { type FieldHelpContent } from "@/components/abdm/field-help";
+import FacilityProfessionalsCard from "@/components/abdm/facility-professionals-card";
 import RegistryCard from "@/components/abdm/registry-card";
 import DevFooter from "@/components/abdm/dev/dev-footer";
 import PageHeadTitle from "@/components/common/page-head-title";
@@ -31,7 +32,7 @@ import { useEffect, useMemo, useState } from "react";
 
 /**
  * Dedicated page for the ADR-007 facility setup form, mounted by the host
- * router at /facility/:facilityId/abdm/setup (manifest `routes`, merged in
+ * router at /facility/:facilityId/settings/abdm (manifest `routes`, merged in
  * care_fe/src/Routers/AppRouter.tsx:104-115).
  *
  * WHY A PAGE AND NOT A DIALOG
@@ -310,6 +311,9 @@ export default function AbdmFacilitySetupPage({
                 onLinked={applyResult}
                 onRegisterServices={(roles) => hrp.mutate(roles ?? {})}
               />
+
+              {/* The facility's members and their HPR IDs (facility admins). */}
+              <FacilityProfessionalsCard facilityId={facilityId} />
 
               <Card>
                 <CardHeader>
