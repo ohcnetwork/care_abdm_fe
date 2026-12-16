@@ -4,7 +4,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
 import { useTranslation } from "@/hooks/use-translation";
-import { type BeAbhaSession, abhaMethodRoutes } from "@/lib/api/identity";
+import {
+  type AbhaConsentPayload,
+  type BeAbhaSession,
+  abhaMethodRoutes,
+} from "@/lib/api/identity";
 import { mutate, query } from "@/lib/request";
 import { type Modality, RdServiceError, capturePid } from "@/lib/rd-service";
 import { cn } from "@/lib/utils";
@@ -73,12 +77,15 @@ export function EnrolMethodPicker({
 type Shared = {
   aadhaar: string;
   mobile: string;
-  consent: boolean;
+  /** NHA's consent screen, complete; null until every clause is in. */
+  consent: AbhaConsentPayload | null;
   /** The shared fields are valid. */
   ready: boolean;
   onCreated: (s: BeAbhaSession) => void;
   onError: (message: string | undefined) => void;
   onBusy: (busy: boolean) => void;
+  /** Demographic: the name typed, which the consent screen names as the beneficiary. */
+  onNameChange?: (name: string) => void;
 };
 
 export default function AltEnrolPanel({
@@ -156,7 +163,7 @@ function FaceEnrol({
         disabled={!ready || init.isPending}
         onClick={() => {
           setSession(undefined);
-          init.mutate({ consent });
+          if (consent) init.mutate({ consent });
         }}
       >
         <ScanFace /> {t(failed ? "abdm_face_retry" : "abdm_face_start")}
@@ -205,7 +212,7 @@ function BiometricEnrol({
     setCapturing(true);
     try {
       const pid = await capturePid(modality);
-      enrol.mutate({ aadhaar, consent, modality, pid, mobile });
+      if (consent) enrol.mutate({ aadhaar, consent, modality, pid, mobile });
     } catch (e) {
       onError(e instanceof RdServiceError ? e.message : generic);
     } finally {
@@ -270,10 +277,12 @@ function DemographicEnrol({
   onCreated,
   onError,
   onBusy,
+  onNameChange,
 }: Shared) {
   const { t } = useTranslation();
   const generic = t("abdm_error_generic");
   const [name, setName] = useState("");
+  useEffect(() => onNameChange?.(name), [name, onNameChange]);
   const [dob, setDob] = useState("");
   const [gender, setGender] = useState("");
   const [state, setState] = useState("");
@@ -423,6 +432,7 @@ function DemographicEnrol({
         type="button"
         disabled={!valid || enrol.isPending}
         onClick={() =>
+          consent &&
           enrol.mutate({
             aadhaar,
             consent,

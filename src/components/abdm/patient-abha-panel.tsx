@@ -10,6 +10,7 @@ import {
 } from "@/components/abdm/abha-mismatch-shared";
 import AbdmPatientRecordsSection from "@/components/abdm/patient-records-section";
 import AbhaAccountActions from "@/components/abdm/abha-account-actions";
+import AbhaCardDialog from "@/components/abdm/abha-card";
 import DevFooter from "@/components/abdm/dev/dev-footer";
 import {
   HeroFact,
@@ -23,21 +24,19 @@ import {
 import PluginComponent from "@/components/common/plugin-component";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useTranslation } from "@/hooks/use-translation";
-import careApi, { type PatientAbhaStatus, abhaFileUrl } from "@/lib/careApi";
-import { getHeaders, mutate, query } from "@/lib/request";
-import { getPendingLink, setPendingLink } from "@/lib/pending-link";
+import careApi, { type PatientAbhaStatus } from "@/lib/careApi";
+import { mutate, query } from "@/lib/request";
+import {
+  type PendingAbhaLink,
+  pendingLinkFor,
+  setPendingLink,
+} from "@/lib/pending-link";
 import { cn } from "@/lib/utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, CreditCard, IdCard, Link2, ShieldCheck } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 /**
  * Shared ABHA panel for an existing patient. Mounted from two host slots:
@@ -61,88 +60,6 @@ export function usePatientAbha(patientId: string) {
     }),
     retry: false,
   });
-}
-
-/** Fetch the authenticated card binary into an object URL for <img>. */
-function useAuthedImage(url: string | null) {
-  const [src, setSrc] = useState<string>();
-  const [error, setError] = useState<string>();
-  useEffect(() => {
-    if (!url) return;
-    let objectUrl: string | undefined;
-    const ctrl = new AbortController();
-    setSrc(undefined);
-    setError(undefined);
-    fetch(new URL(url, window.CARE_API_URL), {
-      headers: getHeaders(),
-      signal: ctrl.signal,
-    })
-      .then(async (res) => {
-        if (!res.ok) {
-          const body = await res.json().catch(() => ({}));
-          const first = Array.isArray(body.errors) ? body.errors[0] : undefined;
-          throw new Error(
-            first?.msg ?? body.message ?? body.errors ?? `HTTP ${res.status}`,
-          );
-        }
-        const blob = await res.blob();
-        objectUrl = URL.createObjectURL(blob);
-        setSrc(objectUrl);
-      })
-      .catch((e) => {
-        if (e.name !== "AbortError") setError(String(e.message ?? e));
-      });
-    return () => {
-      ctrl.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [url]);
-  return { src, error };
-}
-
-function AbhaCardDialog({
-  abhaId,
-  open,
-  onOpenChange,
-}: {
-  abhaId?: string;
-  open: boolean;
-  onOpenChange: (o: boolean) => void;
-}) {
-  const { t } = useTranslation();
-  const url = open && abhaId ? abhaFileUrl(abhaId, "card") : null;
-  const { src, error } = useAuthedImage(url);
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{t("abdm_abha_card")}</DialogTitle>
-        </DialogHeader>
-        <div className="flex min-h-48 items-center justify-center">
-          {error ? (
-            <p className="text-destructive text-sm">{error}</p>
-          ) : src ? (
-            <img
-              src={src}
-              alt={t("abdm_abha_card")}
-              className="max-h-[70vh] w-auto rounded-lg"
-            />
-          ) : (
-            <Skeleton className="h-64 w-full" />
-          )}
-        </div>
-        {src && (
-          <div className="flex justify-end">
-            <Button asChild variant="outline" size="sm">
-              <a href={src} download="abha-card.png">
-                {t("abdm_download")}
-              </a>
-            </Button>
-          </div>
-        )}
-      </DialogContent>
-    </Dialog>
-  );
 }
 
 function useLinkAbha(patientId: string) {
@@ -207,11 +124,15 @@ function CopyButton({
 export function AbhaPanel({
   patientId,
   phoneNumber,
+  patientName,
+  createdDate,
   canWrite,
   className,
 }: {
   patientId: string;
   phoneNumber?: string | null;
+  patientName?: string | null;
+  createdDate?: string | null;
   canWrite: boolean;
   className?: string;
 }) {
@@ -229,8 +150,10 @@ export function AbhaPanel({
 
   const s: PatientAbhaStatus | undefined = status.data;
   const linked = Boolean(s?.linked);
-  // The ABHA this desk proved while registering the patient (patient-registration-form.tsx).
-  const [pending, setPending] = useState(getPendingLink);
+  // The ABHA this desk proved while registering this patient (patient-registration-form.tsx).
+  const [pending, setPending] = useState<PendingAbhaLink | null>(() =>
+    pendingLinkFor({ name: patientName, created_date: createdDate }),
+  );
   const offerPending =
     canWrite && !!pending && status.isSuccess && !linked && !status.data?.id;
   const linkPending = () =>
@@ -244,6 +167,10 @@ export function AbhaPanel({
         },
       },
     );
+  // The pending ABHA is matched to this patient by name and creation time only, so two
+  // same-name patients registered close together could both match. Linking therefore waits
+  // for the desk to confirm it here, with the ABHA and the name on screen; it never links
+  // on its own.
 
   /*
    * A linked ABHA is an identity, so the panel takes the inverted hero face (ADR-017 decision 7),
@@ -435,6 +362,7 @@ export function AbhaPanel({
       {card && (
         <AbhaCardDialog
           abhaId={s?.id}
+          kycVerified={s?.kyc_verified}
           open
           onOpenChange={(o) => !o && setCard(false)}
         />
@@ -448,6 +376,8 @@ export function AbhaPanel({
 /** Minimal shape read from PatientRead (care_fe/src/types/emr/patient/patient.ts). */
 type PatientLike = {
   id: string;
+  name?: string | null;
+  created_date?: string | null;
   phone_number?: string | null;
   permissions?: string[];
 };
@@ -472,10 +402,15 @@ export default function AbdmDemographyGeneralInfo({
       <AbhaPanel
         patientId={patientId}
         phoneNumber={patientData.phone_number}
+        patientName={patientData.name}
+        createdDate={patientData.created_date}
         canWrite={canWrite}
       />
       {/* M2/M3: what this patient's records share with ABDM, and records fetched from others. */}
-      <AbdmPatientRecordsSection patientId={patientId} facilityId={facilityId} />
+      <AbdmPatientRecordsSection
+        patientId={patientId}
+        facilityId={facilityId}
+      />
     </PluginComponent>
   );
 }

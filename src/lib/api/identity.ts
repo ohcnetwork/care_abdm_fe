@@ -78,6 +78,56 @@ export type BeAbhaSession = {
   mobile_verification_required: boolean | null;
   qr_url: string | null;
   face_status: string | null;
+  /** OTP resend (NHA: at most 2, 60 s apart); null when no OTP is pending. */
+  resend_count?: number;
+  resends_left?: number | null;
+  resend_available_at?: string | null;
+  /** Enrolment: whether the address step can run, the address suffix, and whether the account is new. */
+  can_choose_address?: boolean | null;
+  abha_address_suffix?: string | null;
+  is_new?: boolean | null;
+};
+
+/** Where an OTP's resend stands, from the session (care_abdm_be enforces the same rule). */
+export type ResendState = {
+  count: number;
+  left: number | null;
+  availableAt: string | null;
+};
+
+export const toResend = (s: BeAbhaSession): ResendState => ({
+  count: s.resend_count ?? 0,
+  left: s.resends_left ?? null,
+  availableAt: s.resend_available_at ?? null,
+});
+
+/** The version of NHA's ABHA consent screen the desk shows (care_abdm_be ABDM_ABHA_CONSENT_VERSION). */
+export const ABHA_CONSENT_VERSION = "1.4";
+
+/** What the consent screen collected: the clauses ticked and the beneficiary named on it. */
+export type AbhaConsentPayload = {
+  version: string;
+  clauses: string[];
+  beneficiary_name?: string;
+};
+
+/** An account Find ABHA by mobile listed (masked number), before any OTP. */
+export type MobileSearchAccount = {
+  index: string;
+  abhaNumber?: string;
+  abhaAddress?: string;
+  name?: string;
+  gender?: string;
+  kycVerified?: boolean;
+  authMethods?: string[];
+};
+
+/** What the ABHA address search says about an address, before any OTP. */
+export type AddressSearchResult = {
+  abhaAddress: string;
+  name?: string | null;
+  authMethods: string[];
+  blockedAuthMethods: string[];
 };
 
 // ---- session id -> AbhaNumber id ---------------------------------------------------------------
@@ -159,6 +209,21 @@ const toAccount = (x: BeAbhaSession["accounts"][number]): AbhaAccount => ({
   kycVerified: x.kyc_verified,
 });
 
+/** An enrolment answer (any method) in the wizard's shape. */
+export function toEnrolResult(s: BeAbhaSession): EnrolByAadhaarResponse {
+  return {
+    txnId: s.id,
+    message: s.message ?? undefined,
+    ABHAProfile: s.abha ? toProfile(s.abha) : undefined,
+    mobileVerificationRequired: Boolean(s.mobile_verification_required),
+    isNew: s.is_new ?? undefined,
+    canChooseAddress: s.can_choose_address !== false,
+    completed: s.step === "completed",
+    abhaId: s.abha?.id,
+    addressSuffix: s.abha_address_suffix ?? undefined,
+  };
+}
+
 async function completed(s: BeAbhaSession): Promise<LoginCompleted> {
   const a = s.abha!;
   return {
@@ -226,14 +291,28 @@ export const identityRoutes = apiRoutes({
   requestAadhaarOtp: {
     path: `${IDENTITY}/abha/enrol/request_otp/`,
     method: HttpMethod.POST,
-    TRequest: {} as { aadhaar_number: string; consent: boolean },
-    TResponse: {} as { txnId: string; message: string },
+    TRequest: {} as { aadhaar_number: string; consent: AbhaConsentPayload },
+    TResponse: {} as { txnId: string; message: string; resend: ResendState },
     prepare: to(`${IDENTITY}/abha/enrol/request_otp/`, {
       map: (b) => ({ aadhaar: b.aadhaar_number, consent: b.consent }),
     }),
     transform: (s: BeAbhaSession) => ({
       txnId: s.id,
       message: s.message ?? "",
+      resend: toResend(s),
+    }),
+  },
+  /** Resend the pending enrolment OTP (Aadhaar or mobile) with the first send's txnId. */
+  resendEnrolOtp: {
+    path: `${IDENTITY}/abha/enrol/resend_otp/`,
+    method: HttpMethod.POST,
+    TRequest: {} as { txn_id: string; aadhaar?: string },
+    TResponse: {} as { txnId: string; message: string; resend: ResendState },
+    prepare: to(`${IDENTITY}/abha/enrol/resend_otp/`, { map: session }),
+    transform: (s: BeAbhaSession) => ({
+      txnId: s.id,
+      message: s.message ?? "",
+      resend: toResend(s),
     }),
   },
   enrolByAadhaar: {
@@ -244,23 +323,19 @@ export const identityRoutes = apiRoutes({
     prepare: to(`${IDENTITY}/abha/enrol/verify_otp/`, { map: session }),
     transform: (s: BeAbhaSession): EnrolByAadhaarResponse => {
       remember(s);
-      return {
-        txnId: s.id,
-        message: s.message ?? undefined,
-        ABHAProfile: s.abha ? toProfile(s.abha) : undefined,
-        mobileVerificationRequired: Boolean(s.mobile_verification_required),
-      };
+      return toEnrolResult(s);
     },
   },
   requestMobileOtp: {
     path: `${IDENTITY}/abha/enrol/request_mobile_otp/`,
     method: HttpMethod.POST,
     TRequest: {} as { txn_id: string; mobile: string },
-    TResponse: {} as { txnId: string; message: string },
+    TResponse: {} as { txnId: string; message: string; resend: ResendState },
     prepare: to(`${IDENTITY}/abha/enrol/request_mobile_otp/`, { map: session }),
     transform: (s: BeAbhaSession) => ({
       txnId: remember(s).id,
       message: s.message ?? "",
+      resend: toResend(s),
     }),
   },
   verifyMobileOtp: {
@@ -284,15 +359,40 @@ export const identityRoutes = apiRoutes({
     path: `${IDENTITY}/abha/enrol/address_suggestions/`,
     method: HttpMethod.POST,
     TRequest: {} as { txn_id: string },
-    TResponse: {} as { txnId: string; abhaAddressList: string[] },
+    TResponse: {} as {
+      txnId: string;
+      abhaAddressList: string[];
+      suffix?: string;
+    },
     prepare: to(`${IDENTITY}/abha/enrol/address_suggestions/`, {
       method: HttpMethod.GET,
       map: session,
     }),
-    transform: (r: { suggestions: string[] }, call) => ({
+    transform: (r: { suggestions: string[]; suffix?: string }, call) => ({
       txnId: String(call.query.session ?? ""),
       abhaAddressList: r.suggestions ?? [],
+      suffix: r.suffix,
     }),
+  },
+  /** Go on with the address the account already has (CRT_ABHA_112), instead of creating one. */
+  skipAbhaAddress: {
+    path: `${IDENTITY}/abha/enrol/skip_address/`,
+    method: HttpMethod.POST,
+    TRequest: {} as { txn_id: string },
+    TResponse: {} as {
+      txnId?: string;
+      healthIdNumber: string;
+      preferredAbhaAddress?: string;
+    },
+    prepare: to(`${IDENTITY}/abha/enrol/skip_address/`, { map: session }),
+    transform: (s: BeAbhaSession) => {
+      remember(s);
+      return {
+        txnId: s.abha?.id ?? s.id,
+        healthIdNumber: s.abha?.abha_number ?? "",
+        preferredAbhaAddress: s.abha?.abha_address ?? undefined,
+      };
+    },
   },
   claimAbhaAddress: {
     path: `${IDENTITY}/abha/enrol/create_address/`,
@@ -318,7 +418,7 @@ export const identityRoutes = apiRoutes({
     path: `${IDENTITY}/abha/login/request_otp/`,
     method: HttpMethod.POST,
     TRequest: {} as LoginOtpRequest,
-    TResponse: {} as { txnId: string; message: string },
+    TResponse: {} as { txnId: string; message: string; resend: ResendState },
     prepare: to(`${IDENTITY}/abha/login/request_otp/`, {
       map: (b) => ({
         hint: b.hint,
@@ -329,6 +429,77 @@ export const identityRoutes = apiRoutes({
     transform: (s: BeAbhaSession) => ({
       txnId: s.id,
       message: s.message ?? "",
+      resend: toResend(s),
+    }),
+  },
+  /** Resend a login's OTP (identifier login or Find by mobile) with the first send's txnId. */
+  resendLoginOtp: {
+    path: `${IDENTITY}/abha/login/resend_otp/`,
+    method: HttpMethod.POST,
+    TRequest: {} as { txn_id: string; aadhaar?: string },
+    TResponse: {} as { txnId: string; message: string; resend: ResendState },
+    prepare: to(`${IDENTITY}/abha/login/resend_otp/`, { map: session }),
+    transform: (s: BeAbhaSession) => ({
+      txnId: s.id,
+      message: s.message ?? "",
+      resend: toResend(s),
+    }),
+  },
+  // --- Find ABHA by mobile: list the accounts first, then the chosen one's OTP (VRFY_ABHA_301-308) ---
+  searchMobile: {
+    path: `${IDENTITY}/abha/login/search_mobile/`,
+    method: HttpMethod.POST,
+    TRequest: {} as { mobile: string },
+    TResponse: {} as { txnId: string; accounts: MobileSearchAccount[] },
+    prepare: to(`${IDENTITY}/abha/login/search_mobile/`),
+    transform: (s: BeAbhaSession) => ({
+      txnId: s.id,
+      accounts: s.accounts.map((a) => ({
+        index: String(a.index ?? ""),
+        abhaNumber: a.abha_number,
+        abhaAddress: a.abha_address,
+        name: a.name,
+        gender: a.gender,
+        kycVerified: a.kyc_verified,
+        authMethods: a.auth_methods,
+      })),
+    }),
+  },
+  searchRequestOtp: {
+    path: `${IDENTITY}/abha/login/search_request_otp/`,
+    method: HttpMethod.POST,
+    TRequest: {} as {
+      txn_id: string;
+      index: string;
+      method: "mobile_otp" | "aadhaar_otp";
+    },
+    TResponse: {} as { txnId: string; message: string; resend: ResendState },
+    prepare: to(`${IDENTITY}/abha/login/search_request_otp/`, {
+      map: session,
+    }),
+    transform: (s: BeAbhaSession) => ({
+      txnId: s.id,
+      message: s.message ?? "",
+      resend: toResend(s),
+    }),
+  },
+  /** ABHA address login: the methods the address allows, before any OTP (VRFY_ABHA_102, 202). */
+  searchAbhaAddress: {
+    path: `${IDENTITY}/abha/login/search_address/`,
+    method: HttpMethod.POST,
+    TRequest: {} as { abha_address: string },
+    TResponse: {} as AddressSearchResult,
+    prepare: to(`${IDENTITY}/abha/login/search_address/`),
+    transform: (r: {
+      abha_address: string;
+      name?: string | null;
+      auth_methods?: string[] | null;
+      blocked_auth_methods?: string[] | null;
+    }) => ({
+      abhaAddress: r.abha_address,
+      name: r.name,
+      authMethods: r.auth_methods ?? [],
+      blockedAuthMethods: r.blocked_auth_methods ?? [],
     }),
   },
   loginVerifyOtp: {
@@ -491,6 +662,13 @@ export const abhaAccountRoutes = apiRoutes({
     TResponse: {} as BeAbhaSession,
     prepare: to(`${ACCOUNT}/verify_mobile_otp/`),
   },
+  resendAccountOtp: {
+    path: `${ACCOUNT}/resend_otp/`,
+    method: HttpMethod.POST,
+    TRequest: {} as { session: string; aadhaar?: string },
+    TResponse: {} as BeAbhaSession,
+    prepare: to(`${ACCOUNT}/resend_otp/`),
+  },
   kycOtp: {
     path: `${ACCOUNT}/kyc_request_otp/`,
     method: HttpMethod.POST,
@@ -548,7 +726,7 @@ export const abhaMethodRoutes = apiRoutes({
   enrolFaceInit: {
     path: `${ENROL}/face_init/`,
     method: HttpMethod.POST,
-    TRequest: {} as { consent: boolean },
+    TRequest: {} as { consent: AbhaConsentPayload },
     TResponse: {} as BeAbhaSession,
     prepare: to(`${ENROL}/face_init/`),
     transform: (s: BeAbhaSession) => remember(s),
@@ -575,7 +753,7 @@ export const abhaMethodRoutes = apiRoutes({
     method: HttpMethod.POST,
     TRequest: {} as {
       aadhaar: string;
-      consent: boolean;
+      consent: AbhaConsentPayload;
       modality: "fingerprint" | "iris";
       pid: string;
       mobile?: string;
@@ -589,7 +767,7 @@ export const abhaMethodRoutes = apiRoutes({
     method: HttpMethod.POST,
     TRequest: {} as {
       aadhaar: string;
-      consent: boolean;
+      consent: AbhaConsentPayload;
       name: string;
       date_of_birth: string;
       gender: string;

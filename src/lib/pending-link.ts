@@ -2,10 +2,12 @@
  * The ABHA a registration form proved, kept until the new patient's page links it.
  *
  * care_abdm_be links an ABHA with `abha_number/<id>/link_patient/`, which needs the patient id,
- * and CARE's create form has none until it saves. The form also writes
- * `extensions.abdm.abha` (CARE drops extension namespaces nobody registered), so a backend
- * extension handler can link on save; until one exists, the patient page offers this ABHA with
- * one click. Nothing is linked without the desk confirming it.
+ * and CARE's create form has none until it saves (CARE has no plugin hook that runs on save).
+ * So the new patient's page offers it, and the desk confirms the link there with one click. It is
+ * offered only on the patient the ABHA filled in, by the name the ABHA locked on the form and a
+ * patient created after the ABHA step (`pendingLinkFor`). That match is not unique (two
+ * same-name patients registered close together), which is why it is never linked without the
+ * desk's confirmation.
  */
 const KEY = "care_abdm_fe:pending_abha_link";
 const TTL_MS = 30 * 60 * 1000; // an ABHA desk session lives 30 minutes
@@ -41,4 +43,25 @@ export function getPendingLink(): PendingAbhaLink | null {
   } catch {
     return null;
   }
+}
+
+const norm = (v?: string | null) =>
+  (v ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+
+/**
+ * The pending link, if it belongs to this patient: same name as the ABHA put on the form and,
+ * when CARE says when the patient was created, created after the ABHA step.
+ */
+export function pendingLinkFor(patient: {
+  name?: string | null;
+  created_date?: string | null;
+}): PendingAbhaLink | null {
+  const link = getPendingLink();
+  if (!link || !link.name || norm(link.name) !== norm(patient.name))
+    return null;
+  if (patient.created_date) {
+    const created = new Date(patient.created_date).getTime();
+    if (Number.isFinite(created) && created < link.at - 60_000) return null;
+  }
+  return link;
 }

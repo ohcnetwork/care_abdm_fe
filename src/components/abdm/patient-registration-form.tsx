@@ -3,6 +3,7 @@ import AbhaWizard, {
   formatAbhaNumber,
 } from "@/components/abdm/abha-wizard";
 import PluginComponent from "@/components/common/plugin-component";
+import AbhaAlreadyLinked from "@/components/abdm/abha-already-linked";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/hooks/use-translation";
@@ -10,13 +11,7 @@ import careApi, { type AbhaAccountProfile } from "@/lib/careApi";
 import { setPendingLink } from "@/lib/pending-link";
 import { query } from "@/lib/request";
 import { useQuery } from "@tanstack/react-query";
-import {
-  CheckCircle2,
-  ShieldCheck,
-  TriangleAlert,
-  UserRound,
-  X,
-} from "lucide-react";
+import { CheckCircle2, ShieldCheck, UserRound, X } from "lucide-react";
 import { navigate, useQueryParams } from "raviger";
 import { useCallback, useEffect, useState } from "react";
 
@@ -25,14 +20,15 @@ import { useCallback, useEffect, useState } from "react";
  * at PatientRegistration.tsx:410-416 and posts `extensions` from the form
  * (PatientRegistration.tsx:322-362 via useEntityExtensions.prepareForSubmit).
  *
- * We set `extensions.abdm.abha` (the care_abdm_be AbhaNumber id the journey
- * produced) and remember it for the new patient's page, which offers to link it
- * (lib/pending-link.ts). The server re-checks that the desk may use that ABHA.
+ * The ABHA step fills the form, and the fields that came from ABHA (name, date of birth,
+ * gender) are then read-only (NHA VRFY_ABHA_101/201/102/202/306, CRT_ABHA_305); address,
+ * mobile and the rest stay editable. We set `extensions.abdm.abha` (the care_abdm_be
+ * AbhaNumber id) and remember it for the new patient's page, which offers it for a one-click
+ * confirm (lib/pending-link.ts, patient-abha-panel.tsx): CARE has no hook that links on save.
  *
- * 1 ABHA number is 1 person (`/docs/hiecm/v3/concepts/phr`), so the backend
- * refuses an ABHA that a different patient record already holds. The desk can
- * still register the person (the "Register as new" route from the ABHA search),
- * so this form keeps the ABHA prefill and drops the `txn_id`.
+ * 1 ABHA number is 1 beneficiary: an ABHA another patient already holds fills nothing here.
+ * The desk sees NHA's "already linked" message with the two records side by side and opens
+ * that patient (VRFY_ABHA_308).
  */
 type HostForm = {
   setValue: (
@@ -41,7 +37,63 @@ type HostForm = {
     options?: { shouldDirty?: boolean },
   ) => void;
   getValues: (name: string) => unknown;
+  /** react-hook-form's `watch(callback)`; the host passes the whole form. */
+  watch?: (
+    cb: (values: Record<string, unknown>, info: { name?: string }) => void,
+  ) => { unsubscribe: () => void };
 };
+
+/** Filled from an ABHA, these cannot be changed on the form (VRFY_ABHA_101, 201, 102, 202, 306; CRT_ABHA_305). */
+type LockedField = "name" | "gender" | "age_or_dob" | "date_of_birth";
+
+/**
+ * Keep `values` in the host form while `active`: any change to a locked field is put back at
+ * once, and the host's own inputs for name and gender are made read-only where they can be
+ * found. The date of birth has no named input in the host, so the revert alone holds it.
+ */
+function useLockedFields(
+  form: HostForm,
+  values: Partial<Record<LockedField, unknown>> | null,
+) {
+  useEffect(() => {
+    if (!values) return;
+    const names = Object.keys(values) as LockedField[];
+    const sub = form.watch?.((all, info) => {
+      const field = info.name as LockedField | undefined;
+      if (field && names.includes(field) && all[field] !== values[field]) {
+        form.setValue(field, values[field], { shouldDirty: true });
+      }
+    });
+    const lock = () => {
+      const name =
+        document.querySelector<HTMLInputElement>('input[name="name"]');
+      if (name) {
+        name.readOnly = true;
+        name.setAttribute("aria-readonly", "true");
+      }
+      const gender = document
+        .querySelector('[name="gender"]')
+        ?.closest('[role="radiogroup"]');
+      gender?.setAttribute("inert", "");
+    };
+    lock();
+    const timer = window.setInterval(lock, 1000); // the host re-renders its inputs
+    return () => {
+      sub?.unsubscribe();
+      window.clearInterval(timer);
+      const name =
+        document.querySelector<HTMLInputElement>('input[name="name"]');
+      if (name) {
+        name.readOnly = false;
+        name.removeAttribute("aria-readonly");
+      }
+      document
+        .querySelector('[name="gender"]')
+        ?.closest('[role="radiogroup"]')
+        ?.removeAttribute("inert");
+    };
+  }, [form, values]);
+}
 
 type Props = {
   form: HostForm;
@@ -84,6 +136,11 @@ export default function AbdmPatientRegistrationForm({
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [result, setResult] = useState<AbhaWizardResult>();
+  /** What the ABHA put in the locked fields; null when no ABHA filled the form. */
+  const [locked, setLocked] = useState<Partial<
+    Record<LockedField, unknown>
+  > | null>(null);
+  useLockedFields(form, locked);
   const [{ abdm_txn }] = useQueryParams<QParams>();
 
   // Arrived from "Find by ABHA" on the search page: the login already happened,
@@ -102,26 +159,41 @@ export default function AbdmPatientRegistrationForm({
   const apply = useCallback(
     (r: AbhaWizardResult) => {
       setResult(r);
+      // One ABHA is one beneficiary: an ABHA another patient already holds fills nothing here,
+      // and the desk is sent to that patient instead (VRFY_ABHA_308).
+      if (r.existingPatient) {
+        setLocked(null);
+        form.setValue("extensions.abdm.abha", undefined, { shouldDirty: true });
+        setPendingLink(null);
+        return;
+      }
       const p = r.profile;
+      const lockedNow: Partial<Record<LockedField, unknown>> = {};
       if (p) {
         const name =
           p.name ??
           [p.firstName, p.middleName, p.lastName].filter(Boolean).join(" ");
-        if (name) form.setValue("name", name, { shouldDirty: true });
+        if (name) {
+          form.setValue("name", name, { shouldDirty: true });
+          lockedNow.name = name;
+        }
         const iso = isoFromParts(p);
         if (iso) {
           form.setValue("age_or_dob", "dob");
           form.setValue("date_of_birth", iso, { shouldDirty: true });
+          lockedNow.age_or_dob = "dob";
+          lockedNow.date_of_birth = iso;
         }
         if (p.gender && GENDER_MAP[p.gender]) {
           form.setValue("gender", GENDER_MAP[p.gender], { shouldDirty: true });
+          lockedNow.gender = GENDER_MAP[p.gender];
         }
         if (p.mobile) {
           form.setValue("phone_number", `+91${p.mobile}`, {
             shouldDirty: true,
           });
         }
-        // Address/pincode only come from the account read-back (login flows).
+        // Address/pincode only come from the account read-back (login flows); they stay editable.
         const address = [p.address, p.districtName, p.stateName]
           .filter(Boolean)
           .join(", ");
@@ -132,21 +204,16 @@ export default function AbdmPatientRegistrationForm({
           form.setValue("pincode", Number(p.pinCode), { shouldDirty: true });
         }
       }
-      // A different patient record already holds this ABHA. The backend refuses
-      // the second link (abdm/signals.py `LinkError`), so send no `txn_id`: the
-      // prefill stays and the save succeeds without the ABHA.
-      const abhaId = r.existingPatient ? undefined : r.txnId;
-      form.setValue("extensions.abdm.abha", abhaId, { shouldDirty: true });
-      setPendingLink(
-        abhaId
-          ? {
-              abhaId,
-              abhaNumber: r.abhaNumber,
-              abhaAddress: r.abhaAddress,
-              name: r.profile?.name,
-            }
-          : null,
-      );
+      setLocked(Object.keys(lockedNow).length ? lockedNow : null);
+      form.setValue("extensions.abdm.abha", r.txnId, { shouldDirty: true });
+      // The new patient's page offers this ABHA for the desk to confirm (patient-abha-panel.tsx),
+      // on the patient whose name the ABHA filled in here.
+      setPendingLink({
+        abhaId: r.txnId,
+        abhaNumber: r.abhaNumber,
+        abhaAddress: r.abhaAddress,
+        name: typeof lockedNow.name === "string" ? lockedNow.name : p?.name,
+      });
     },
     [form],
   );
@@ -174,6 +241,7 @@ export default function AbdmPatientRegistrationForm({
 
   const clear = () => {
     setResult(undefined);
+    setLocked(null);
     form.setValue("extensions.abdm.abha", undefined, { shouldDirty: true });
     setPendingLink(null);
   };
@@ -183,30 +251,12 @@ export default function AbdmPatientRegistrationForm({
   return (
     <PluginComponent>
       {linkedElsewhere ? (
-        <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/60 p-3 dark:border-amber-900 dark:bg-amber-950/40">
-          <div className="flex min-w-0 items-center gap-3">
-            <TriangleAlert className="size-5 shrink-0 text-amber-600" />
-            <div className="min-w-0 text-sm">
-              <div className="font-semibold">
-                {t("abdm_abha_already_linked")}
-              </div>
-              <div className="font-mono tracking-wider">
-                {formatAbhaNumber(result.abhaNumber)}
-                <span className="text-muted-foreground">
-                  {" "}
-                  · {linkedElsewhere.name}
-                </span>
-              </div>
-              <div className="text-muted-foreground text-xs">
-                {t("abdm_abha_already_linked_hint")}
-              </div>
-            </div>
-          </div>
-          <div className="flex items-center gap-1">
+        <div className="grid gap-2">
+          <AbhaAlreadyLinked result={result} patient={linkedElsewhere} />
+          <div className="flex items-center justify-end gap-1">
             {facilityId && (
               <Button
                 type="button"
-                variant="outline"
                 size="xs"
                 onClick={() =>
                   navigate(
@@ -254,6 +304,11 @@ export default function AbdmPatientRegistrationForm({
               <div className="text-muted-foreground text-xs">
                 {t("abdm_will_link_on_save")}
               </div>
+              {locked && (
+                <div className="text-muted-foreground text-xs">
+                  {t("abdm_abha_fields_locked")}
+                </div>
+              )}
             </div>
           </div>
           <Button
@@ -289,6 +344,11 @@ export default function AbdmPatientRegistrationForm({
         open={open}
         onOpenChange={setOpen}
         defaultMobile={currentMobile()}
+        beneficiaryName={
+          typeof form.getValues("name") === "string"
+            ? (form.getValues("name") as string)
+            : undefined
+        }
         onComplete={(r) => {
           apply(r);
           // The form below now shows the result, so a done step would only hide it.
