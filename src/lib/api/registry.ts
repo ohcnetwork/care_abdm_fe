@@ -561,8 +561,6 @@ export type FacilityProfessionalStatus = "active" | "expired" | "linked" | "not_
 /** `GET registry/professional/members/`: one row per member of the facility. */
 export type FacilityProfessional = {
   user: { id: string; username: string; name: string; user_type: string };
-  departments: string[];
-  roles: string[];
   status: FacilityProfessionalStatus;
   professional: BeProfessional | null;
 };

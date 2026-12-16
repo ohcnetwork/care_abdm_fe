@@ -20,6 +20,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -48,7 +54,14 @@ import {
 } from "@/lib/api/registry";
 import { mutate, query } from "@/lib/request";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { IdCard, Link2, Plus, Stethoscope, Unlink } from "lucide-react";
+import {
+  IdCard,
+  Link2,
+  MoreHorizontal,
+  Plus,
+  Stethoscope,
+  Unlink,
+} from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 
@@ -62,17 +75,10 @@ const STATUS_VARIANT: Record<
   not_linked: "neutral",
 };
 
-const STATUS_ORDER: FacilityProfessionalStatus[] = [
-  "active",
-  "expired",
-  "linked",
-  "not_linked",
-];
-
 /**
- * The facility's members and their HPR IDs, for the facility admin: each member's state, and
- * per member "Link HPR ID" (an existing ID, checked with HPR) or "Create HPR ID" (the member
- * completes the Aadhaar OTP), or "Unlink".
+ * The facility's members and their HPR IDs, for the facility admin. Each row's ⋯ menu links an
+ * existing HPR ID (checked with HPR), creates one (the member completes the Aadhaar OTP), or
+ * unlinks it.
  */
 export default function FacilityProfessionalsCard({
   facilityId,
@@ -91,38 +97,27 @@ export default function FacilityProfessionalsCard({
     retry: false,
   });
   const [filter, setFilter] = useState("");
-  const [status, setStatus] = useState<FacilityProfessionalStatus | "all">(
-    "all",
-  );
   const [linking, setLinking] = useState<FacilityProfessional | null>(null);
   const [creating, setCreating] = useState<FacilityProfessional | null>(null);
   const [unlinking, setUnlinking] = useState<FacilityProfessional | null>(null);
   const reload = () => qc.invalidateQueries({ queryKey: key });
 
-  const counts = useMemo(() => {
-    const c: Record<string, number> = {};
-    for (const m of members.data ?? []) c[m.status] = (c[m.status] ?? 0) + 1;
-    return c;
-  }, [members.data]);
-
   const rows = useMemo(() => {
     const needle = filter.trim().toLowerCase();
     return (members.data ?? []).filter(
       (m) =>
-        (status === "all" || m.status === status) &&
-        (!needle ||
-          [
-            m.user.name,
-            m.user.username,
-            m.professional?.hpr_id ?? "",
-            m.professional?.hpr_address ?? "",
-            ...m.departments,
-          ]
-            .join(" ")
-            .toLowerCase()
-            .includes(needle)),
+        !needle ||
+        [
+          m.user.name,
+          m.user.username,
+          m.professional?.hpr_id ?? "",
+          m.professional?.hpr_address ?? "",
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(needle),
     );
-  }, [members.data, filter, status]);
+  }, [members.data, filter]);
 
   return (
     <Card>
@@ -142,35 +137,12 @@ export default function FacilityProfessionalsCard({
           </p>
         ) : (
           <>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Button
-                type="button"
-                size="xs"
-                variant={status === "all" ? "default" : "outline"}
-                onClick={() => setStatus("all")}
-              >
-                {t("abdm_professionals_all", {
-                  count: members.data?.length ?? 0,
-                })}
-              </Button>
-              {STATUS_ORDER.map((s) => (
-                <Button
-                  key={s}
-                  type="button"
-                  size="xs"
-                  variant={status === s ? "default" : "outline"}
-                  onClick={() => setStatus(s)}
-                >
-                  {t(`abdm_hpr_status_${s}`)} · {counts[s] ?? 0}
-                </Button>
-              ))}
-              <Input
-                className="ml-auto h-8 w-full sm:w-64"
-                placeholder={t("abdm_professionals_filter")}
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-              />
-            </div>
+            <Input
+              className="sm:max-w-xs"
+              placeholder={t("abdm_professionals_filter")}
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
             {rows.length === 0 ? (
               <p className="text-muted-foreground py-6 text-center text-sm">
                 {t("abdm_professionals_none")}
@@ -181,12 +153,9 @@ export default function FacilityProfessionalsCard({
                   <TableHeader>
                     <TableRow>
                       <TableHead>{t("abdm_professionals_member")}</TableHead>
-                      <TableHead>
-                        {t("abdm_professionals_departments")}
-                      </TableHead>
                       <TableHead>{t("abdm_professionals_hpr_id")}</TableHead>
                       <TableHead>{t("abdm_professionals_status")}</TableHead>
-                      <TableHead className="text-right" />
+                      <TableHead className="w-10" />
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -196,27 +165,10 @@ export default function FacilityProfessionalsCard({
                           <div className="font-medium">{m.user.name}</div>
                           <div className="text-muted-foreground text-xs">
                             {m.user.username}
-                            {m.roles.length > 0 && ` · ${m.roles.join(", ")}`}
                           </div>
                         </TableCell>
-                        <TableCell className="text-sm">
-                          {m.departments.join(", ") || "—"}
-                        </TableCell>
-                        <TableCell>
-                          {m.professional ? (
-                            <div className="grid">
-                              <span className="font-mono text-sm">
-                                {m.professional.hpr_id}
-                              </span>
-                              {m.professional.hpr_address && (
-                                <span className="text-muted-foreground text-xs">
-                                  {m.professional.hpr_address}
-                                </span>
-                              )}
-                            </div>
-                          ) : (
-                            "—"
-                          )}
+                        <TableCell className="font-mono text-sm">
+                          {m.professional?.hpr_id ?? "—"}
                         </TableCell>
                         <TableCell>
                           <Badge
@@ -227,35 +179,43 @@ export default function FacilityProfessionalsCard({
                           </Badge>
                         </TableCell>
                         <TableCell className="text-right">
-                          {m.status === "not_linked" ? (
-                            <div className="flex justify-end gap-1">
-                              <Button
-                                type="button"
-                                size="xs"
-                                variant="outline"
-                                onClick={() => setLinking(m)}
-                              >
-                                <Link2 /> {t("abdm_professionals_link")}
-                              </Button>
-                              <Button
-                                type="button"
-                                size="xs"
-                                onClick={() => setCreating(m)}
-                              >
-                                <Plus /> {t("abdm_professionals_create")}
-                              </Button>
-                            </div>
-                          ) : (
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant="ghost"
-                              className="text-destructive"
-                              onClick={() => setUnlinking(m)}
+                          <DropdownMenu>
+                            <DropdownMenuTrigger
+                              render={
+                                <Button
+                                  type="button"
+                                  size="icon-xs"
+                                  variant="ghost"
+                                  aria-label={t("abdm_more_actions")}
+                                />
+                              }
                             >
-                              <Unlink /> {t("abdm_professionals_unlink")}
-                            </Button>
-                          )}
+                              <MoreHorizontal />
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              {m.status === "not_linked" ? (
+                                <>
+                                  <DropdownMenuItem
+                                    onClick={() => setLinking(m)}
+                                  >
+                                    <Link2 /> {t("abdm_professionals_link")}
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                    onClick={() => setCreating(m)}
+                                  >
+                                    <Plus /> {t("abdm_professionals_create")}
+                                  </DropdownMenuItem>
+                                </>
+                              ) : (
+                                <DropdownMenuItem
+                                  className="text-destructive"
+                                  onClick={() => setUnlinking(m)}
+                                >
+                                  <Unlink /> {t("abdm_professionals_unlink")}
+                                </DropdownMenuItem>
+                              )}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
                         </TableCell>
                       </TableRow>
                     ))}
