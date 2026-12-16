@@ -5,15 +5,16 @@ import careApi, {
   type AbdmDevStatus,
 } from "@/lib/careApi";
 import { activeFacility } from "@/lib/facility";
-import { HttpError, query } from "@/lib/request";
+import { query } from "@/lib/request";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 
 /**
  * Shared, non-component exports of the developer explorer (ADR-018).
  *
- * The explorer exists only when `ABDM_DEVELOPER_MODE=true`: `useDeveloperMode()` asks
- * `GET dev/status` once (5 minutes stale) and every entry point renders on `enabled` alone.
+ * Who may open the explorer is the backend's call: always a superuser, else a facility's ABDM
+ * manager for that facility. `useDeveloperMode()` asks `GET dev/status` once (5 minutes stale) and
+ * every entry point renders on `enabled` alone.
  */
 
 export const DEV_ROUTE = "/abdm/developer";
@@ -142,15 +143,6 @@ export function useDeveloperMode() {
     status: status.data,
     isLoading: status.isLoading,
   };
-}
-
-/** True when the API refused because the flag is off (HTTP 403 with the setting named). */
-export function isDeveloperModeOff(error: unknown): boolean {
-  return (
-    error instanceof HttpError &&
-    error.status === 403 &&
-    JSON.stringify(error.cause ?? {}).includes("ABDM_DEVELOPER_MODE")
-  );
 }
 
 /** Badge tones for the docs' 5 exchange states. */

@@ -46,7 +46,7 @@ import type {
  * (`?facility=` on the explorer page, which `devPath` adds from facility screens).
  */
 export const devRoutes = apiRoutes({
-  // --- Developer explorer (ADR-018): read-only; ABDM_DEVELOPER_MODE=true and a Care login ---
+  // --- Developer explorer (ADR-018): read-only; superusers, or a facility's ABDM manager ---
   devStatus: {
     path: `${DEV}/status/`,
     prepare: scoped(`${DEV}/status/`),

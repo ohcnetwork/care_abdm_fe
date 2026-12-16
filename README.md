@@ -46,14 +46,14 @@ patient extension named `abdm` that links on save, registration links without th
 
 ```bash
 npm install
-npm run dev        # vite build --watch + preview on :4173 (PORT to override)
+npm run dev        # vite build --watch + preview on :4174 (PORT to override)
 npm run build
 ```
 
 In care_fe's `.env`:
 
 ```bash
-REACT_ENABLED_APPS=ohcnetwork/care_abdm_fe@localhost:4173/assets/remoteEntry.js
+REACT_ENABLED_APPS=ohcnetwork/care_abdm_fe@localhost:4174/assets/remoteEntry.js
 ```
 
 The "Add facility" override also needs `REACT_MFE_REGISTERED_COMPONENTS` to name `AddFacilitySheet`.

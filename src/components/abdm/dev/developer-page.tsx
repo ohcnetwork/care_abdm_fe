@@ -1,10 +1,4 @@
-import {
-  Command,
-  Console,
-  Dot,
-  Kbd,
-  Label,
-} from "@/components/abdm/dev/console";
+import { Console, Dot, Kbd, Label } from "@/components/abdm/dev/console";
 import { DEV_ROUTE, useDeveloperMode } from "@/components/abdm/dev/dev-state";
 import ExchangeList, {
   type ExchangeFilters,
@@ -23,8 +17,8 @@ import { ListTree, Radio, ShieldCheck, Table2 } from "lucide-react";
 import { useEffect, useRef } from "react";
 
 /**
- * The developer explorer (ADR-018), at /abdm/developer. An app route (not /admin): the gate is "any
- * authenticated user when ABDM_DEVELOPER_MODE=true", and a move between the admin layout and the
+ * The developer explorer (ADR-018), at /abdm/developer. An app route (not /admin): any superuser may
+ * open it, and so may a facility's ABDM manager with `?facility=`, and a move between the admin layout and the
  * app layout crashes the host (findings J7).
  *
  * One console panel (`console.tsx`): a status line, the 4 tabs, the tab's body. URL-addressed
@@ -91,7 +85,7 @@ function StatusLine({ on, right }: { on: boolean; right?: React.ReactNode }) {
   );
 }
 
-function OffPanel({ setting }: { setting: string }) {
+function OffPanel() {
   const { t } = useTranslation();
   return (
     <Console>
@@ -101,7 +95,6 @@ function OffPanel({ setting }: { setting: string }) {
         <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
           {t("abdm_dev_off_intro")}
         </p>
-        <Command command={`${setting}=true`} note={t("abdm_dev_off_how")} />
       </div>
     </Console>
   );
@@ -171,9 +164,7 @@ export default function DeveloperPage() {
       <PageHeadTitle title={t("abdm_dev_title")} />
       <div className="grid w-full min-w-0 gap-4 [&>*]:min-w-0">
         {mode.isLoading && <Skeleton className="h-64 w-full rounded-xl" />}
-        {!mode.isLoading && !mode.enabled && (
-          <OffPanel setting={mode.status?.setting ?? "ABDM_DEVELOPER_MODE"} />
-        )}
+        {!mode.isLoading && !mode.enabled && <OffPanel />}
 
         {mode.enabled && (
           <Console>
