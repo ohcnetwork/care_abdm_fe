@@ -35,7 +35,15 @@ import {
 } from "@/lib/pending-link";
 import { cn } from "@/lib/utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, CreditCard, IdCard, Link2, ShieldCheck } from "lucide-react";
+import {
+  Copy,
+  CreditCard,
+  FileDown,
+  IdCard,
+  Link2,
+  ShieldCheck,
+} from "lucide-react";
+import { Link } from "raviger";
 import { useState } from "react";
 
 /**
@@ -123,6 +131,7 @@ function CopyButton({
 
 export function AbhaPanel({
   patientId,
+  facilityId,
   phoneNumber,
   patientName,
   createdDate,
@@ -130,6 +139,8 @@ export function AbhaPanel({
   className,
 }: {
   patientId: string;
+  /** For the link to the patient's ABDM records page. */
+  facilityId?: string;
   phoneNumber?: string | null;
   patientName?: string | null;
   createdDate?: string | null;
@@ -217,14 +228,29 @@ export function AbhaPanel({
                 variant="outline"
                 size="xs"
                 className={heroGhost}
-                disabled={!s.card_available}
                 title={
                   s.card_available ? undefined : t("abdm_card_unavailable")
                 }
-                onClick={() => setCard(true)}
+                // The card needs a live ABHA session: when it lapsed, verify the ABHA again (OTP).
+                onClick={() => (s.card_available ? setCard(true) : setWizard(true))}
               >
                 <CreditCard /> {t("abdm_abha_card")}
               </Button>
+              {facilityId && (
+                <Button
+                  asChild
+                  variant="outline"
+                  size="xs"
+                  className={heroGhost}
+                >
+                  <Link
+                    href={`/facility/${facilityId}/patient/${patientId}/abdm`}
+                    basePath="/"
+                  >
+                    <FileDown /> {t("abdm_records_open")}
+                  </Link>
+                </Button>
+              )}
               {s.id && (
                 <AbhaAccountActions
                   patientId={patientId}
@@ -401,16 +427,14 @@ export default function AbdmDemographyGeneralInfo({
     <PluginComponent>
       <AbhaPanel
         patientId={patientId}
+        facilityId={facilityId}
         phoneNumber={patientData.phone_number}
         patientName={patientData.name}
         createdDate={patientData.created_date}
         canWrite={canWrite}
       />
-      {/* M2/M3: what this patient's records share with ABDM, and records fetched from others. */}
-      <AbdmPatientRecordsSection
-        patientId={patientId}
-        facilityId={facilityId}
-      />
+      {/* M2: what this facility shares of the patient's records. Records from others: the ABDM records page. */}
+      <AbdmPatientRecordsSection patientId={patientId} />
     </PluginComponent>
   );
 }

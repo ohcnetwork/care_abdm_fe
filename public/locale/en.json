@@ -96,7 +96,7 @@
   "abdm_bridge_services_description": "Each row is a HIP or HIU service the gateway holds under this bridge (gateway-list-bridge-services).",
   "abdm_callback_url": "Callback URL",
   "abdm_cancel": "Cancel",
-  "abdm_card_unavailable": "The ABHA session has expired. Re-verify via OTP to fetch the card again.",
+  "abdm_card_unavailable": "The ABHA session has expired. Click to verify the ABHA with an OTP and open the card.",
   "abdm_care_context": "ABDM care context",
   "abdm_cc_action_open_tab": "ABDM records",
   "abdm_cc_action_retry": "Try again",
@@ -1730,5 +1730,8 @@
   "abdm_hpr_option_enter_id": "Enter HPR ID",
   "abdm_hpr_option_create": "Create a new HPR ID",
   "abdm_hpr_option_create_help": "No HPR ID yet? Create one with Aadhaar: you complete the OTP on the registry's page, then choose your HPR address and password.",
-  "abdm_hpr_option_create_member_help": "The professional has no HPR ID: create one with them present. They complete the Aadhaar OTP on the registry's page; the new ID is linked to their account."
+  "abdm_hpr_option_create_member_help": "The professional has no HPR ID: create one with them present. They complete the Aadhaar OTP on the registry's page; the new ID is linked to their account.",
+  "abdm_records_open": "ABDM records",
+  "abdm_records_page_title": "ABDM records",
+  "abdm_records_back": "Back to the patient"
 }

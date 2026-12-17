@@ -52,6 +52,9 @@ const AbdmDeveloperPage = lazy(
 const AbdmAdminDashboard = lazy(
   () => import("@/components/abdm/admin-dashboard"),
 );
+const AbdmPatientRecordsPage = lazy(
+  () => import("@/components/abdm/patient-records-page"),
+);
 const AbdmAddFacilityWizard = lazy(
   () => import("@/components/abdm/add-facility-wizard"),
 );
@@ -100,6 +103,19 @@ const manifest = {
     }) => (
       <Suspense fallback={null}>
         <AbdmHfrOnboardingWizard facilityId={facilityId} />
+      </Suspense>
+    ),
+    // The patient's ABDM records (M3): records from other facilities and the request for them. A page
+    // of its own because the host's patient tabs are a fixed list with no plugin slot.
+    "/facility/:facilityId/patient/:patientId/abdm": ({
+      facilityId,
+      patientId,
+    }: {
+      facilityId: string;
+      patientId: string;
+    }) => (
+      <Suspense fallback={null}>
+        <AbdmPatientRecordsPage facilityId={facilityId} patientId={patientId} />
       </Suspense>
     ),
     // ADR-016: "Add a facility", from the ABDM admin dashboard or the organization facilities page
@@ -166,6 +182,9 @@ const manifest = {
     ),
     PatientDetailsTabDemographyGeneralInfo: slot(
       () => import("@/components/abdm/patient-abha-panel"),
+    ),
+    PatientHomeActions: slot(
+      () => import("@/components/abdm/patient-home-actions"),
     ),
     PatientSearchActions: slot(
       () => import("@/components/abdm/patient-search-actions"),
