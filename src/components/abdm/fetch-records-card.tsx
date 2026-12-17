@@ -316,6 +316,7 @@ function FetchAgainDialog({
   onOpenChange,
   onSubmit,
   pending,
+  error,
   t,
 }: {
   request: HiuConsentRequest | null;
@@ -327,6 +328,8 @@ function FetchAgainDialog({
     date_to?: string;
   }) => void;
   pending: boolean;
+  /** The refusal of the last "Fetch again", shown here: the card behind the dialog is covered. */
+  error?: string;
   t: (key: string, options?: Record<string, unknown>) => string;
 }) {
   const live = consentRequest?.artefacts.filter((a) => a.live) ?? [];
@@ -414,6 +417,7 @@ function FetchAgainDialog({
             })}
           </p>
         )}
+        {error && <p className="text-destructive text-sm">{error}</p>}
         {bad && (
           <p className="text-destructive text-xs">
             {t("abdm_fetch_dialog_bad_range")}
@@ -750,9 +754,15 @@ export default function FetchRecordsCard({
       <FetchAgainDialog
         request={refetchFor}
         open={Boolean(refetchFor)}
-        onOpenChange={(o) => !o && setRefetchFor(null)}
+        onOpenChange={(o) => {
+          if (!o) {
+            setRefetchFor(null);
+            refetch.reset();
+          }
+        }}
         onSubmit={(body) => refetch.mutate(body)}
         pending={refetch.isPending}
+        error={refetch.isError ? actionError : undefined}
         t={t}
       />
       <FhirRecordViewer
