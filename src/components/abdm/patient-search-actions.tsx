@@ -26,7 +26,7 @@ import { useState } from "react";
  * ABDM before we trust it, and identifiers are only written server-side.
  *
  * "Scan & Share" opens scan-share-dialog.tsx: the patient behind a Scan & Share
- * token (care_abdm_be queues each share as a CARE token), and the counter QR.
+ * token (care_abdm_be queues each share as a CARE token), and the facility's QRs.
  */
 export default function AbdmPatientSearchActions({
   facilityId,
@@ -71,6 +71,7 @@ export default function AbdmPatientSearchActions({
         {t("abdm_scan_share")}
       </Button>
       <ScanShareDialog
+        facilityId={facilityId}
         open={inboxOpen}
         onOpenChange={setInboxOpen}
         onOpenPatient={openPatient}

@@ -2,7 +2,7 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useTranslation } from "@/hooks/use-translation";
 import careApi, { type CareGovtOrganization } from "@/lib/careApi";
-import { query } from "@/lib/request";
+import { query, retryNetworkOnly } from "@/lib/request";
 import { selectClass } from "@/components/abdm/nhpr-shared";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -17,6 +17,7 @@ import { useEffect, useRef, useState } from "react";
 
 function useChildren(parentId: string | null) {
   return useQuery<{ results: CareGovtOrganization[]; count: number }>({
+    retry: retryNetworkOnly,
     queryKey: ["abdm", "govt-organizations", parentId ?? "root"],
     queryFn: query(careApi.govtOrganizations, {
       queryParams: { parent: parentId ?? "", limit: 200 },

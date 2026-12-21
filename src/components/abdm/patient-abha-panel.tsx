@@ -11,7 +11,6 @@ import {
 import AbdmPatientRecordsSection from "@/components/abdm/patient-records-section";
 import AbhaAccountActions from "@/components/abdm/abha-account-actions";
 import AbhaCardDialog from "@/components/abdm/abha-card";
-import DevFooter from "@/components/abdm/dev/dev-footer";
 import {
   HeroFact,
   HeroIcon,
@@ -232,7 +231,9 @@ export function AbhaPanel({
                   s.card_available ? undefined : t("abdm_card_unavailable")
                 }
                 // The card needs a live ABHA session: when it lapsed, verify the ABHA again (OTP).
-                onClick={() => (s.card_available ? setCard(true) : setWizard(true))}
+                onClick={() =>
+                  s.card_available ? setCard(true) : setWizard(true)
+                }
               >
                 <CreditCard /> {t("abdm_abha_card")}
               </Button>
@@ -393,8 +394,6 @@ export function AbhaPanel({
           onOpenChange={(o) => !o && setCard(false)}
         />
       )}
-
-      <DevFooter filters={{ patient: patientId }} className="mt-3" />
     </div>
   );
 }

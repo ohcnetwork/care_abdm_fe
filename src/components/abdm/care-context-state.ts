@@ -2,6 +2,7 @@ import type { EncounterCareContextState } from "@/lib/api/hip";
 import careApi, { type AbdmCareContextState } from "@/lib/careApi";
 import { query } from "@/lib/request";
 import { useQuery } from "@tanstack/react-query";
+import { pollWhile } from "@/lib/poll";
 
 /**
  * Shared read side for the 2 encounter slots. Polls while ABDM has not answered yet: a link is
@@ -76,14 +77,12 @@ export function useCareContext(encounterId: string, patientId?: string) {
       silent: true,
     }),
     retry: false,
-    refetchInterval: (q) => {
-      const state = q.state.data;
-      if (!state) return false;
+    refetchInterval: pollWhile<EncounterCareContextState>((state) => {
       const view = viewFor(state);
       if (view === "in_progress") return 5000;
       // A wait is minutes long. Poll slowly, so the button frees itself without a second timer.
       return view === "waiting" ? 15000 : false;
-    },
+    }),
   });
 }
 

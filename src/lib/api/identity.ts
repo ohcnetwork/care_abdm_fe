@@ -590,13 +590,126 @@ export type ScanShareTokenPatient = {
 
 export type CounterQr = { hip_id: string; counter: string; url: string };
 
+export type ScanShareResourceType = "location" | "healthcare_service";
+
+export type ScanShareTokenCategory = {
+  id: string;
+  name: string;
+  shorthand: string;
+};
+
+/** A Scan & Share QR (care_abdm_be `identity/abha/counters/`): a counter code tied to 1 queue. */
+export type ScanShareCounter = {
+  id: string;
+  code: string;
+  name: string;
+  resource: { type: ScanShareResourceType; id: string | null; name: string };
+  category: ScanShareTokenCategory | null;
+  hip_id: string | null;
+  /** The PHR app URL the QR encodes; null until the facility is a registered HIP. */
+  url: string | null;
+  created_date: string;
+};
+
+export type ScanShareCounterCreate = {
+  code: string;
+  name?: string;
+  resource_type: ScanShareResourceType;
+  resource_id: string;
+  category?: string | null;
+};
+
+/** One profile shared at a QR today, with the CARE token it got. */
+export type ScanShareArrival = {
+  id: string;
+  created_date: string;
+  status: "pending" | "acknowledged" | "failed";
+  is_existing_patient: boolean;
+  abha_address: string;
+  patient: { id: string; name: string } | null;
+  token: {
+    id: string;
+    number: number;
+    status: string;
+    category: ScanShareTokenCategory | null;
+    queue: { id: string; name: string };
+  } | null;
+};
+
+/** CARE renders a token as `<category shorthand>-<number padded to 3>` (care_fe renderTokenNumber). */
+export const tokenLabel = (token: {
+  number: number;
+  category?: { shorthand?: string } | null;
+}) =>
+  token.category?.shorthand
+    ? `${token.category.shorthand}-${String(token.number).padStart(3, "0")}`
+    : String(token.number);
+
+/** A host (CARE core) list row: a location, healthcare service or token category. */
+export type CareNamedRow = {
+  id: string;
+  name: string;
+  shorthand?: string;
+  default?: boolean;
+};
+
 export const scanShareRoutes = apiRoutes({
-  /** The patient behind an open Scan & Share token of today's queue. */
+  /** The patient behind an open Scan & Share token of today's queue (`counter` narrows it to 1 QR). */
   scanShareByToken: {
     path: `${IDENTITY}/abha/fetch_by_token/`,
     method: HttpMethod.GET,
     TResponse: {} as ScanShareTokenPatient,
     prepare: to(`${IDENTITY}/abha/fetch_by_token/`),
+  },
+  /** The facility's Scan & Share QRs. */
+  listCounters: {
+    path: `${IDENTITY}/abha/counters/`,
+    method: HttpMethod.GET,
+    TResponse: {} as { results: ScanShareCounter[] },
+    prepare: to(`${IDENTITY}/abha/counters/`),
+  },
+  /** A new QR for a location or healthcare service (ABDM managers). */
+  createCounter: {
+    path: `${IDENTITY}/abha/counters/`,
+    method: HttpMethod.POST,
+    TRequest: {} as ScanShareCounterCreate,
+    TResponse: {} as ScanShareCounter,
+    prepare: to(`${IDENTITY}/abha/counters/`),
+  },
+  /** Remove a QR; a share at its code then goes to the plugin's own ABDM queue. */
+  deleteCounter: {
+    path: `${IDENTITY}/abha/counters/{counterId}/`,
+    method: HttpMethod.DELETE,
+    TResponse: null as null,
+    prepare: (call) => {
+      const prepared = to(`${IDENTITY}/abha/counters/{counterId}/`, {
+        method: HttpMethod.GET,
+      })(call);
+      return { ...prepared, method: HttpMethod.DELETE };
+    },
+  },
+  /** Today's profiles shared at 1 QR, newest first. */
+  counterShares: {
+    path: `${IDENTITY}/abha/counters/{counterId}/shares/`,
+    method: HttpMethod.GET,
+    TResponse: {} as { results: ScanShareArrival[] },
+    prepare: to(`${IDENTITY}/abha/counters/{counterId}/shares/`),
+  },
+  /** Host routes for the QR form's pickers. */
+  careLocations: {
+    path: "/api/v1/facility/{facilityId}/location/",
+    method: HttpMethod.GET,
+    TResponse: {} as { results: CareNamedRow[] },
+  },
+  careHealthcareServices: {
+    path: "/api/v1/facility/{facilityId}/healthcare_service/",
+    method: HttpMethod.GET,
+    TResponse: {} as { results: CareNamedRow[] },
+  },
+  careTokenCategories: {
+    path: "/api/v1/facility/{facilityId}/token/category/",
+    method: HttpMethod.GET,
+    TResponse: {} as { results: CareNamedRow[] },
   },
   /** The PHR-app URL a counter QR encodes. */
   counterQr: {

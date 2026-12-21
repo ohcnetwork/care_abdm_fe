@@ -1,5 +1,3 @@
-import { Console, Dot } from "@/components/abdm/dev/console";
-import { DEV_ROUTE, useDeveloperMode } from "@/components/abdm/dev/dev-state";
 import { addFacilityPath, statusTone } from "@/components/abdm/nhpr-shared";
 import PageHeadTitle from "@/components/common/page-head-title";
 import PluginComponent from "@/components/common/plugin-component";
@@ -44,8 +42,6 @@ import {
   CheckCircle2,
   CircleDashed,
   Hospital,
-  Bug,
-  Inbox,
   Plus,
   RefreshCcw,
   Router,
@@ -251,52 +247,6 @@ function ServicesCell({ row }: { row: AbdmAdminFacilityRow }) {
  * 1 primary action, "Add a facility". Counts first, a filter when the list grows, then the table,
  * which scrolls sideways on a narrow screen instead of stretching a column.
  */
-/** ADR-018: the entry to the developer explorer. A superuser can always open it (care_abdm_be
- * `dev/status` answers `enabled`), so on this superuser-only dashboard the card is always there. */
-function DeveloperCard() {
-  const { t } = useTranslation();
-  const mode = useDeveloperMode();
-  if (mode.isLoading || !mode.enabled) return null;
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Bug className="text-muted-foreground size-4" />
-          {t("abdm_dev_title")}
-          <Badge variant="success" size="sm" className="ml-auto">
-            {t("abdm_dev_card_on")}
-          </Badge>
-        </CardTitle>
-        <CardDescription>{t("abdm_dev_intro")}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        {/* The console skin, so the card previews the explorer it opens. */}
-        <Console className="text-xs">
-          <div className="flex flex-wrap items-center gap-2 border-b px-3 py-1.5">
-            <Dot tone="success" pulse />
-            <span className="font-semibold">abdm</span>
-            <span className="text-muted-foreground">/</span>
-            <span>developer</span>
-            <span className="text-muted-foreground ml-auto">
-              {t("abdm_dev_card_on")}
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-3 p-3">
-            <span className="text-muted-foreground min-w-0 flex-1 [overflow-wrap:anywhere]">
-              {t("abdm_dev_redaction_badge")} · {DEV_ROUTE}
-            </span>
-            {/* A full page load: /admin/* and the app routes are 2 layouts (findings J7). */}
-            <Button asChild size="sm" className="font-mono text-xs">
-              <a href={DEV_ROUTE}>
-                <Bug className="size-3.5" /> {t("abdm_dev_card_open")}
-              </a>
-            </Button>
-          </div>
-        </Console>
-      </CardContent>
-    </Card>
-  );
-}
 
 function FacilitiesCard({ rows }: { rows: AbdmAdminFacilityRow[] }) {
   const { t } = useTranslation();
@@ -456,14 +406,6 @@ export default function AbdmAdminDashboard() {
     queryFn: query(careApi.adminOverview, { silent: true }),
     retry: false,
   });
-  const callbacks = useQuery({
-    queryKey: ["abdm", "admin", "callbacks"],
-    queryFn: query(careApi.callbacks, {
-      queryParams: { limit: "20" },
-      silent: true,
-    }),
-    retry: false,
-  });
   const registerUrl = useMutation<
     AbdmBridgeState,
     unknown,
@@ -514,10 +456,7 @@ export default function AbdmAdminDashboard() {
               variant="outline"
               size="sm"
               disabled={busy}
-              onClick={() => {
-                overview.refetch();
-                callbacks.refetch();
-              }}
+              onClick={() => overview.refetch()}
             >
               <RefreshCcw className="size-4" />
               {t("abdm_refresh_from_gateway")}
@@ -662,103 +601,6 @@ export default function AbdmAdminDashboard() {
               </Card>
 
               <FacilitiesCard rows={data?.facilities ?? []} />
-
-              <DeveloperCard />
-
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2">
-                    <Inbox className="text-muted-foreground size-4" />
-                    {t("abdm_admin_callbacks")}
-                  </CardTitle>
-                  <CardDescription>
-                    {t("abdm_admin_callbacks_description")}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent>
-                  {!callbacks.data?.results.length ? (
-                    <p className="text-muted-foreground text-sm">
-                      {t("abdm_admin_no_callbacks")}
-                    </p>
-                  ) : (
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>{t("abdm_admin_received_at")}</TableHead>
-                          <TableHead>{t("abdm_admin_operation")}</TableHead>
-                          <TableHead>{t("abdm_request_id")}</TableHead>
-                          <TableHead>{t("abdm_admin_signature")}</TableHead>
-                          <TableHead>{t("abdm_admin_processed")}</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {callbacks.data.results.map((row) => (
-                          <TableRow key={row.id}>
-                            <TableCell className="text-xs whitespace-nowrap">
-                              {formatDate(row.received_at)}
-                            </TableCell>
-                            <TableCell className="font-mono text-xs">
-                              {row.operation_id || row.path}
-                            </TableCell>
-                            <TableCell className="font-mono text-[11px]">
-                              <div className="grid gap-0.5">
-                                <span title={row.request_id_header}>
-                                  {row.request_id_header.slice(0, 13) ||
-                                    "\u2014"}
-                                </span>
-                                {row.response_request_id && (
-                                  <span
-                                    className="text-muted-foreground"
-                                    title={row.response_request_id}
-                                  >
-                                    {"\u21A9 "}
-                                    {row.response_request_id.slice(0, 8)}
-                                  </span>
-                                )}
-                              </div>
-                            </TableCell>
-                            <TableCell>
-                              <div className="grid gap-0.5">
-                                <Badge
-                                  variant={
-                                    row.signature_status === "ok"
-                                      ? "success"
-                                      : "destructive"
-                                  }
-                                  size="sm"
-                                >
-                                  {row.signature_status}
-                                  {row.signature_header &&
-                                    ` · ${row.signature_header}`}
-                                </Badge>
-                                {row.signature_error && (
-                                  <span className="text-muted-foreground max-w-xs truncate text-[11px]">
-                                    {row.signature_error}
-                                  </span>
-                                )}
-                              </div>
-                            </TableCell>
-                            <TableCell>
-                              <Badge
-                                variant={
-                                  row.processed_status === "handled"
-                                    ? "success"
-                                    : row.processed_status === "failed"
-                                      ? "destructive"
-                                      : "neutral"
-                                }
-                                size="sm"
-                              >
-                                {row.processed_status}
-                              </Badge>
-                            </TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
-                  )}
-                </CardContent>
-              </Card>
             </>
           )}
         </div>

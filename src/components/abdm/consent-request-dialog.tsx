@@ -98,7 +98,9 @@ export default function ConsentRequestDialog({
   const [provider, setProvider] = useState<AbdmProvider | null>(null);
   const [localError, setLocalError] = useState<string>();
 
-  // Reset to the defaults each time the dialog opens, so a second request starts clean.
+  // Reset to the defaults each time the dialog opens, so a second request starts clean. Only on
+  // opening: `state.defaults` is rebuilt by every background refetch, and resetting on it wiped
+  // the form while it was being filled in.
   useEffect(() => {
     if (!open) return;
     setPurpose(state.defaults.purposeCode);
@@ -111,7 +113,8 @@ export default function ConsentRequestDialog({
     setProviderQuery("");
     setProvider(null);
     setLocalError(undefined);
-  }, [open, state.defaults]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   const providers = useQuery({
     queryKey: ["abdm", "providers", providerQuery],

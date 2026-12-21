@@ -7,6 +7,7 @@ import {
 import { useTranslation } from "@/hooks/use-translation";
 import { cn } from "@/lib/utils";
 import { useQuery } from "@tanstack/react-query";
+import { retryNetworkOnly } from "@/lib/request";
 
 /**
  * NHA's ABHA consent screen (CRT_ABHA_102, CRT_ABHA_302, VRFY_ABHA_401), shown word for word
@@ -57,6 +58,7 @@ type CareUser = { username?: string; first_name?: string; last_name?: string };
 /** The logged-in user's name, for the healthcare worker's confirmation. */
 export function useHealthWorkerName() {
   const me = useQuery({
+    retry: retryNetworkOnly,
     queryKey: ["abdm", "current-user"],
     queryFn: () => careGet<CareUser>("/api/v1/users/getcurrentuser/"),
     staleTime: 5 * 60 * 1000,

@@ -8,6 +8,7 @@ import { careGet } from "@/lib/api/be";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
 import { Link } from "raviger";
+import { retryNetworkOnly } from "@/lib/request";
 
 type CarePatient = { id: string; name?: string };
 
@@ -26,6 +27,7 @@ export default function AbdmPatientRecordsPage({
 }) {
   const { t } = useTranslation();
   const patient = useQuery({
+    retry: retryNetworkOnly,
     queryKey: ["abdm", "care-patient", patientId],
     queryFn: () => careGet<CarePatient>(`/api/v1/patient/${patientId}/`),
     staleTime: 5 * 60 * 1000,

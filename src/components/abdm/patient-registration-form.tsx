@@ -58,10 +58,18 @@ function useLockedFields(
   useEffect(() => {
     if (!values) return;
     const names = Object.keys(values) as LockedField[];
+    // `setValue` fires this watcher again; when the host normalises the value (a date, say), the
+    // values never compare equal and the revert looped synchronously. Ignore our own write.
+    let reverting = false;
     const sub = form.watch?.((all, info) => {
       const field = info.name as LockedField | undefined;
-      if (field && names.includes(field) && all[field] !== values[field]) {
+      if (reverting || !field || !names.includes(field)) return;
+      if (all[field] === values[field]) return;
+      reverting = true;
+      try {
         form.setValue(field, values[field], { shouldDirty: true });
+      } finally {
+        reverting = false;
       }
     });
     const lock = () => {

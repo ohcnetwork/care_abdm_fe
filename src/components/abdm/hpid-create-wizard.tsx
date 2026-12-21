@@ -78,11 +78,13 @@ export default function HpidCreateWizard({
   const [districtCode, setDistrictCode] = useState("");
   const [role, setRole] = useState(1);
 
+  const actKey = ["abdm", "hpid", "act", ...stateKey];
   const act = useMutation<
     HprState,
     unknown,
     { action: Action; body?: Record<string, unknown> }
   >({
+    mutationKey: actKey,
     mutationFn: ({ action, body }) =>
       member
         ? mutate(careApi.hpidCreateForMember, {
@@ -112,10 +114,13 @@ export default function HpidCreateWizard({
     txn.linkExpiresAt &&
     new Date(txn.linkExpiresAt).getTime() > Date.now(),
   );
+  // The pending check reads the client, not this render's `act`: a stale `isPending` let polls
+  // pile up behind a slow answer.
   useEffect(() => {
     if (!linkLive) return;
     const id = window.setInterval(() => {
-      if (!act.isPending) act.mutate({ action: "poll" });
+      if (!qc.isMutating({ mutationKey: actKey }))
+        act.mutate({ action: "poll" });
     }, 5000);
     return () => window.clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps

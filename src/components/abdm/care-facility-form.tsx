@@ -11,7 +11,7 @@ import careApi, {
   type AbdmFacilityFormOptions,
   type CareGovtOrganization,
 } from "@/lib/careApi";
-import { query } from "@/lib/request";
+import { query, retryNetworkOnly } from "@/lib/request";
 import { useQuery } from "@tanstack/react-query";
 import { LocateFixed } from "lucide-react";
 import type { ReactNode } from "react";
@@ -74,6 +74,7 @@ export default function CareFacilityForm({
 }) {
   const { t } = useTranslation();
   const options = useQuery<AbdmFacilityFormOptions>({
+    retry: retryNetworkOnly,
     queryKey: ["abdm", "facility-form-options"],
     queryFn: query(careApi.facilityFormOptions, { silent: true }),
     staleTime: 60 * 60 * 1000,

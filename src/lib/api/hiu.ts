@@ -361,11 +361,13 @@ export type HiuState = Omit<AbdmHiuState, "requests"> & {
 export async function loadHiuState(
   patientId: string,
   created?: string,
+  list?: Results<BeConsentRequest>,
 ): Promise<HiuState> {
   const [requests, records, registration, abha] = await Promise.all([
-    beGet<Results<BeConsentRequest>>(`${HIU}/consent_requests/`, {
-      patient: patientId,
-    }),
+    list ??
+      beGet<Results<BeConsentRequest>>(`${HIU}/consent_requests/`, {
+        patient: patientId,
+      }),
     beGet<Results<BeHealthRecord>>(`${HIU}/records/`, {
       patient: patientId,
     }).catch(() => ({ results: [] as BeHealthRecord[] })),
@@ -397,8 +399,8 @@ export const hiuRoutes = apiRoutes({
         map: () => ({ patient: call.pathParams.patientId }),
       })(call),
     // The list alone is not the card's state: read the rest alongside it.
-    transform: async (_: unknown, call) =>
-      loadHiuState(String(call.query.patient)),
+    transform: async (list: Results<BeConsentRequest>, call) =>
+      loadHiuState(String(call.query.patient), undefined, list),
   },
   createConsentRequest: {
     path: `${HIU}/consent_requests/?patient={patientId}`,

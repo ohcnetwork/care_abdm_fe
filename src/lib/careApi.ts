@@ -3,7 +3,6 @@ import { adminRoutes } from "@/lib/api/admin";
 import { hipRoutes } from "@/lib/api/hip";
 import { hiuRoutes } from "@/lib/api/hiu";
 import { identityRoutes } from "@/lib/api/identity";
-import { devRoutes } from "@/lib/api/dev";
 
 // The route table the screens use. Each area module maps the screens' calls onto
 // care_abdm_be (mounted by CARE at /api/care_abdm_be/); the types below are the shapes
@@ -234,174 +233,6 @@ export type AbdmRefusal = {
   details?: string[];
   code?: string;
   requestId?: string;
-};
-
-// --- Developer explorer (ADR-018) ---
-
-export type AbdmDevState =
-  "sent" | "accepted_waiting" | "answered" | "refused" | "no_answer";
-export type AbdmDevKind = "call" | "ack" | "push" | "sync";
-export type AbdmDevModule =
-  "gateway" | "m1" | "m2" | "m3" | "m4" | "probe" | "other";
-
-export type AbdmDevStatus = {
-  enabled: boolean;
-  redaction: string;
-  hosts?: {
-    gateway: string;
-    abha: string;
-    hsp: string;
-    cmId: string;
-    callbackBase: string;
-  };
-  callbackWindowSeconds?: number;
-  states?: AbdmDevState[];
-  modules?: AbdmDevModule[];
-};
-
-export type AbdmDevRef = { kind: string; id: string; label: string };
-
-/** 1 exchange: the call, the wait and the callback(s) that answer it. */
-export type AbdmDevExchange = {
-  requestId: string;
-  operationId: string;
-  module: AbdmDevModule;
-  kind: AbdmDevKind;
-  state: AbdmDevState;
-  reason: string;
-  status: "sent" | "succeeded" | "failed";
-  httpStatus: number | null;
-  errorCode: string;
-  errorSummary: string;
-  method: string;
-  path: string;
-  httpMs: number | null;
-  callbackSeconds: number | null;
-  callbacks: number;
-  callbackStatuses: string[];
-  sentAt: string | null;
-  completedAt: string | null;
-  facility: AbdmDevRef | null;
-  patient: AbdmDevRef | null;
-  encounter: AbdmDevRef | null;
-};
-
-export type AbdmDevExchangeList = {
-  rows: AbdmDevExchange[];
-  more: boolean;
-  next: string;
-  now: string;
-  callbackWindowSeconds: number;
-};
-
-export type AbdmDevRowRef = {
-  field: string;
-  table?: string;
-  kind?: string;
-  id: string;
-  label: string;
-};
-
-export type AbdmDevCallback = {
-  id: string;
-  path: string;
-  operationId: string;
-  receivedAt: string;
-  seconds: number | null;
-  requestIdHeader: string;
-  responseRequestId: string;
-  transactionId: string;
-  hipIdHeader: string;
-  signature: { status: string; header: string; error: string };
-  headers: Record<string, string>;
-  body: unknown;
-  rawBodyChars: number;
-  processed: { status: string; at: string | null; error: string };
-  rows: AbdmDevRowRef[];
-  answersRequestId?: string;
-  ack?: {
-    requestId: string;
-    operationId: string;
-    status: string;
-    httpStatus: number | null;
-    seconds: number | null;
-  } | null;
-};
-
-export type AbdmDevExchangeDetail = AbdmDevExchange & {
-  request: {
-    url: string;
-    method: string;
-    headers: Record<string, number>;
-    body: unknown;
-  };
-  response: {
-    status: number | null;
-    headers: Record<string, string>;
-    body: unknown;
-    ms: number | null;
-  };
-  callbackList: AbdmDevCallback[];
-  answers: AbdmDevCallback | null;
-  rows: AbdmDevRowRef[];
-  failure: AbdmFailureBlock;
-};
-
-export type AbdmDevInboundList = {
-  rows: AbdmDevCallback[];
-  more: boolean;
-  next: string;
-};
-
-export type AbdmDevTable = {
-  name: string;
-  title: string;
-  module: AbdmDevModule;
-  model: string;
-  count: number;
-  columns: string[];
-  filters: string[];
-  secretFields: string[];
-};
-
-export type AbdmDevTableRows = {
-  table: string;
-  title: string;
-  module: AbdmDevModule;
-  columns: string[];
-  filters: string[];
-  rows: Record<string, unknown>[];
-  more: boolean;
-  next: string;
-};
-
-export type AbdmDevTableRow = {
-  table: string;
-  title: string;
-  row: Record<string, unknown>;
-  exchanges: { field: string; requestId: string; operationId: string }[];
-  callbacks: { field: string; id: string; path: string }[];
-};
-
-export type AbdmDevCheck = {
-  id: string;
-  status: "ok" | "warning" | "blocker";
-  what: string;
-  nextStep: string;
-  [extra: string]: unknown;
-};
-
-export type AbdmDevReadiness = {
-  status: "ok" | "warning" | "blocker";
-  checkedAt: string;
-  checks: AbdmDevCheck[];
-  hosts: {
-    gateway: string;
-    abha: string;
-    hsp: string;
-    cmId: string;
-    callbackBase: string;
-  };
 };
 
 // --- M3 (HIU, ADR-014): consent requests this facility raised and the records it received ---
@@ -799,22 +630,6 @@ export type FacilityBridgeActionResponse = {
   };
 };
 
-export type AbdmCallbackSummary = {
-  id: string;
-  path: string;
-  operation_id: string;
-  request_id_header: string;
-  response_request_id: string;
-  transaction_id: string;
-  signature_status: "missing" | "ok" | "failed";
-  /** The header that carried the verified token, once a real callback has been verified. */
-  signature_header: string;
-  /** Why the last verification did not pass; empty on success. */
-  signature_error: string;
-  processed_status: "received" | "queued" | "unhandled" | "handled" | "failed";
-  received_at: string;
-};
-
 /** One Scan and Share event (GET facilities/{id}/abdm/profile-shares). */
 export type AbdmProfileShare = {
   id: string;
@@ -845,12 +660,6 @@ export type AbdmProfileShare = {
   acknowledgedAt: string | null;
   dismissedAt: string | null;
   kycPhoto?: string;
-};
-
-export type AbdmCallbackDetail = AbdmCallbackSummary & {
-  headers: Record<string, string>;
-  raw_body: string;
-  parsed_json: Record<string, unknown>;
 };
 
 export type AbhaProfile = {
@@ -1029,7 +838,6 @@ const routes = {
   ...hipRoutes,
   ...hiuRoutes,
   ...identityRoutes,
-  ...devRoutes,
 };
 
 export default routes;

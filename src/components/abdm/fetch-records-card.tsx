@@ -77,9 +77,9 @@ import { useState } from "react";
  * transfer can be checked with the gateway (`artefacts/transfer_status`). Records are erased at
  * the consent's erase date, or at once on revoke, deny or expiry.
  *
- * Each request shows the patient (name, ABHA address, ABHA number) and what was asked; each
- * artefact under it shows what the patient actually granted (HI types, dates, erase date), its own
- * status and when that changed, and can be fetched from the HIE-CM again ("Re-check consent",
+ * Each request shows the patient (name, ABHA address, ABHA number) and what was asked; its
+ * artefacts are folded in (one line per HIP when there are several, a note when the grant is narrower)
+ * and each can be fetched from the HIE-CM again ("Re-check consent",
  * `artefacts/refetch`), which shows a revoke (HIU_FLOW_102, 104, 106, 202).
  */
 
@@ -173,8 +173,30 @@ function RecordRows({
   );
 }
 
-/** The artefacts of a grant (one per HIP): what was granted, and where each stands. */
-function ArtefactRows({
+const grantedSummary = (
+  artefact: HiuArtefact,
+  t: (key: string, options?: Record<string, unknown>) => string,
+) =>
+  `${artefact.hiTypes.map((h) => hiTypeLabel(t, h)).join(", ") || "\u2014"} · ${
+    artefact.dateFrom ? formatDay(artefact.dateFrom) : "\u2014"
+  } – ${artefact.dateTo ? formatDay(artefact.dateTo) : "\u2014"}`;
+
+/** True when the patient granted something other than what was asked. */
+function grantDiffers(request: HiuConsentRequest, artefact: HiuArtefact) {
+  const types = (list: string[]) => [...list].sort().join(",");
+  const day = (v: string | null | undefined) => (v ? formatDay(v) : "");
+  return (
+    types(artefact.hiTypes) !== types(request.hiTypes) ||
+    day(artefact.dateFrom) !== day(request.dateFrom) ||
+    day(artefact.dateTo) !== day(request.dateTo)
+  );
+}
+
+/**
+ * The artefacts of a grant, folded into the request's own block: with one HIP the request line
+ * already says it all, so only a narrower grant is noted; with several, one line per HIP.
+ */
+function ArtefactLines({
   request,
   busy,
   onRecheck,
@@ -185,76 +207,44 @@ function ArtefactRows({
   onRecheck: (artefact: HiuArtefact) => void;
   t: (key: string, options?: Record<string, unknown>) => string;
 }) {
-  if (request.artefacts.length === 0) return null;
+  const artefacts = request.artefacts;
+  if (artefacts.length === 0) return null;
+  if (artefacts.length === 1) {
+    const [only] = artefacts;
+    if (!grantDiffers(request, only)) return null;
+    return (
+      <p className="text-muted-foreground text-xs">
+        {t("abdm_fetch_artefact_granted")}: {grantedSummary(only, t)}
+      </p>
+    );
+  }
   return (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          <TableHead>{t("abdm_fetch_record_from")}</TableHead>
-          <TableHead>{t("abdm_fetch_artefact_status")}</TableHead>
-          <TableHead>{t("abdm_fetch_artefact_granted")}</TableHead>
-          <TableHead />
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {request.artefacts.map((artefact) => (
-          <TableRow key={artefact.id}>
-            <TableCell>
-              <div className="grid gap-0.5">
-                <span>{artefact.hipName || artefact.hipId || "\u2014"}</span>
-                <span className="text-muted-foreground font-mono text-xs">
-                  {artefact.artefactId}
-                </span>
-              </div>
-            </TableCell>
-            <TableCell className="text-xs whitespace-nowrap">
-              <Badge variant={artefactTone(artefact.status)} size="sm">
-                {t(requestStatusKey(artefact.status))}
-              </Badge>
-              <span className="text-muted-foreground mt-0.5 block">
-                {stamp(artefact.statusChangedAt)}
-              </span>
-            </TableCell>
-            <TableCell className="text-xs">
-              <div className="grid gap-0.5">
-                <span>
-                  {artefact.hiTypes.map((h) => hiTypeLabel(t, h)).join(", ") ||
-                    "\u2014"}
-                </span>
-                <span className="text-muted-foreground">
-                  {t("abdm_fetch_range")}{" "}
-                  {artefact.dateFrom ? formatDay(artefact.dateFrom) : "\u2014"}{" "}
-                  – {artefact.dateTo ? formatDay(artefact.dateTo) : "\u2014"}
-                </span>
-                <span className="text-muted-foreground">
-                  {t("abdm_fetch_artefact_erase_at", {
-                    when: stamp(artefact.dataEraseAt),
-                  })}
-                </span>
-                {artefact.purposeCode &&
-                  artefact.purposeCode !== request.purposeCode && (
-                    <span className="text-muted-foreground">
-                      {artefact.purposeCode}
-                    </span>
-                  )}
-              </div>
-            </TableCell>
-            <TableCell className="text-right">
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                disabled={busy}
-                onClick={() => onRecheck(artefact)}
-              >
-                <RefreshCw className="size-3.5" />
-                {t("abdm_fetch_artefact_recheck")}
-              </Button>
-            </TableCell>
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+    <div className="grid gap-1 text-xs">
+      {artefacts.map((artefact) => (
+        <div key={artefact.id} className="flex flex-wrap items-center gap-2">
+          <span>{artefact.hipName || artefact.hipId || "\u2014"}</span>
+          <Badge variant={artefactTone(artefact.status)} size="sm">
+            {t(requestStatusKey(artefact.status))}
+          </Badge>
+          <span className="text-muted-foreground">
+            {stamp(artefact.statusChangedAt)}
+            {grantDiffers(request, artefact) &&
+              ` · ${grantedSummary(artefact, t)}`}
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="ml-auto"
+            disabled={busy}
+            onClick={() => onRecheck(artefact)}
+          >
+            <RefreshCw className="size-3.5" />
+            {t("abdm_fetch_artefact_recheck")}
+          </Button>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -470,8 +460,9 @@ function RequestRow({
   const inFlight = requestInFlight(request);
   const records = availableRecords(request);
   const liveArtefact = request.artefacts.some((a) => a.live);
-  const artefactFailure = request.artefacts.map((a) => a.failure).find(Boolean);
-  const failure = request.failure ?? fetch?.failure ?? artefactFailure ?? null;
+  // An artefact's own gateway error (e.g. the HIP not acknowledging the consent notify) is not the
+  // desk's to act on: it stays on the artefact.
+  const failure = request.failure ?? fetch?.failure ?? null;
   return (
     <div className="grid gap-3 rounded-md border p-3">
       <div className="flex flex-wrap items-start gap-3">
@@ -541,6 +532,18 @@ function RequestRow({
               <RefreshCw className="size-4" /> {t("abdm_fetch_check")}
             </Button>
           )}
+          {request.artefacts.length === 1 && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={busy}
+              onClick={() => onRecheck(request.artefacts[0])}
+            >
+              <RefreshCw className="size-4" />{" "}
+              {t("abdm_fetch_artefact_recheck")}
+            </Button>
+          )}
           {request.status === "GRANTED" && liveArtefact && !inFlight && (
             <Button
               type="button"
@@ -590,7 +593,12 @@ function RequestRow({
             : t("abdm_fetch_no_records_yet")}
         </p>
       )}
-      <ArtefactRows request={request} busy={busy} onRecheck={onRecheck} t={t} />
+      <ArtefactLines
+        request={request}
+        busy={busy}
+        onRecheck={onRecheck}
+        t={t}
+      />
       <RecordRows request={request} onOpen={onOpen} t={t} />
     </div>
   );

@@ -43,6 +43,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { Fragment, useState } from "react";
+import { pollWhile } from "@/lib/poll";
 
 /**
  * M2 as HIP, for one patient: what this facility shares over ABDM beyond a single visit.
@@ -100,10 +101,11 @@ function DataRequests({ consent, t }: { consent: BeHipConsent; t: T }) {
       silent: true,
     }),
     retry: false,
-    refetchInterval: (q) =>
-      q.state.data?.results.some((r) => OPEN_TRANSFERS.includes(r.status))
+    refetchInterval: pollWhile<Results<BeHipDataRequest>>((data) =>
+      data.results.some((r) => OPEN_TRANSFERS.includes(r.status))
         ? 10_000
         : false,
+    ),
   });
   if (requests.isLoading) return <Skeleton className="h-10 w-full" />;
   if (requests.isError)
@@ -181,8 +183,9 @@ export default function HipSharingCard({ patientId }: { patientId: string }) {
       silent: true,
     }),
     retry: false,
-    refetchInterval: (q) =>
-      q.state.data?.results[0]?.status === "requested" ? 5000 : false,
+    refetchInterval: pollWhile<Results<BeLinkToken>>((data) =>
+      data.results[0]?.status === "requested" ? 5000 : false,
+    ),
   });
   const consents = useQuery<Results<BeHipConsent>>({
     queryKey: ["abdm", "hip", "consents", patientId],

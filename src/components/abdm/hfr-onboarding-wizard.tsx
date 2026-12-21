@@ -114,9 +114,7 @@ function GeoLocate({
         )}
       >
         {error ||
-          (supported
-            ? t("abdm_hfr_geo_help")
-            : t("abdm_hfr_geo_unsupported"))}
+          (supported ? t("abdm_hfr_geo_help") : t("abdm_hfr_geo_unsupported"))}
       </span>
     </div>
   );
@@ -366,28 +364,28 @@ export default function HfrOnboardingWizard({
           : pfBasic && Object.keys(pfBasic).length
             ? pfBasic
             : {
-              facilityName: s.prefill.facilityName,
-              facilityAddressDetails: {
-                country: "India",
-                addressLine1: s.prefill.address,
-                pincode: s.prefill.pincode,
-                latitude: s.prefill.latitude,
-                longitude: s.prefill.longitude,
-                facilityRegion: "U",
+                facilityName: s.prefill.facilityName,
+                facilityAddressDetails: {
+                  country: "India",
+                  addressLine1: s.prefill.address,
+                  pincode: s.prefill.pincode,
+                  latitude: s.prefill.latitude,
+                  longitude: s.prefill.longitude,
+                  facilityRegion: "U",
+                },
+                facilityContactInformation: {
+                  facilityContactNumber: s.prefill.phone.replace(/^\+91/, ""),
+                },
+                timingsOfFacility: DAYS.slice(0, 6).map((d) => ({
+                  workingDays: d,
+                  openingHours: "9:00 AM - 6:00 PM",
+                })),
+                abdmCompliantSoftware: [
+                  { existingSoftwares: ["CARE"], anyOther: "" },
+                ],
+                facilityOperationalStatus: "F",
+                specialityTypeCode: "SINGLE",
               },
-              facilityContactInformation: {
-                facilityContactNumber: s.prefill.phone.replace(/^\+91/, ""),
-              },
-              timingsOfFacility: DAYS.slice(0, 6).map((d) => ({
-                workingDays: d,
-                openingHours: "9:00 AM - 6:00 PM",
-              })),
-              abdmCompliantSoftware: [
-                { existingSoftwares: ["CARE"], anyOther: "" },
-              ],
-              facilityOperationalStatus: "F",
-              specialityTypeCode: "SINGLE",
-            },
       );
     }
     const savedAdditional =
@@ -437,18 +435,24 @@ export default function HfrOnboardingWizard({
     onMutate: () => setError(undefined),
     onSuccess: (data, vars) => {
       qc.setQueryData(key, data);
-      qc.invalidateQueries({ queryKey: ["abdm", "facility", facilityId] });
+      // The facility summary only: the onboarding state was just set, and refetching the prefill
+      // (under the same prefix) re-seeded the form after every step.
+      qc.invalidateQueries({
+        queryKey: ["abdm", "facility", facilityId],
+        exact: true,
+      });
       const index = STEPS.indexOf(vars.step);
       if (vars.step !== "submit" && index >= 0) setStep(STEPS[index + 1]);
       if (vars.step === "submit") onSubmitted?.(data);
     },
-    onError: async (e) => {
+    onError: (e) => {
       // care_abdm_be stores a registry refusal on the onboarding (`last_error`) and answers the
       // error alone: read the state back, and show the transient notice only when it holds none
-      // (a rule refused before any call).
-      const fresh = await state.refetch();
-      if (!fresh.data?.onboarding?.failure)
-        setError(noticeFromError(e, t("abdm_hfr_step_failed")));
+      // (a rule refused before any call). Not awaited, so the button frees at once.
+      state.refetch().then((fresh) => {
+        if (!fresh.data?.onboarding?.failure)
+          setError(noticeFromError(e, t("abdm_hfr_step_failed")));
+      });
     },
   });
 
@@ -553,7 +557,9 @@ export default function HfrOnboardingWizard({
                 variant="ghost"
                 size="sm"
                 className="ml-auto"
-                onClick={() => navigate(`/facility/${facilityId}/settings/abdm`)}
+                onClick={() =>
+                  navigate(`/facility/${facilityId}/settings/abdm`)
+                }
               >
                 {t("abdm_open_setup")}
               </Button>
@@ -597,7 +603,9 @@ export default function HfrOnboardingWizard({
                       </span>
                     </span>
                   )}
-                  {prefill.data.notes?.map((n) => <span key={n}>{n}</span>)}
+                  {prefill.data.notes?.map((n) => (
+                    <span key={n}>{n}</span>
+                  ))}
                 </AlertDescription>
               </Alert>
             )}
@@ -1027,7 +1035,10 @@ export default function HfrOnboardingWizard({
                   </Field>
                   <GeoLocate
                     onLocate={(lat, lon) => {
-                      setAddress("latitude", shortenCoordinate(lat, "latitude"));
+                      setAddress(
+                        "latitude",
+                        shortenCoordinate(lat, "latitude"),
+                      );
                       setAddress(
                         "longitude",
                         shortenCoordinate(lon, "longitude"),
@@ -1345,79 +1356,79 @@ export default function HfrOnboardingWizard({
                     {t("abdm_hfr_infrastructure_opd_only")}
                   </p>
                 ) : (
-                <>
-                <h3 className="text-sm font-semibold">
-                  {t("abdm_hfr_infrastructure")}
-                </h3>
-                <p className="text-muted-foreground text-xs">
-                  {t("abdm_hfr_infrastructure_help")}
-                </p>
-                {/* The total is derived: the sum of the 6 counts below, the rule the registry applies.
-                  Every count starts at 0, so the sum is always right and never typed. */}
-                <div className="grid gap-3 rounded-md border p-3">
-                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                    <span className="text-sm font-medium">
-                      {t("abdm_hfr_totalNumberOfBeds")}
-                    </span>
-                    <span className="text-2xl font-semibold tabular-nums">
-                      {bedSum}
-                    </span>
-                    <span className="text-muted-foreground text-xs">
-                      {t("abdm_hfr_beds_total_derived")}
-                    </span>
-                  </div>
-                  <div className="grid gap-3 sm:grid-cols-3">
-                    {BED_SUM_FIELDS.map((k) => (
-                      <Field
-                        key={k}
-                        labelKey={`abdm_hfr_${k}`}
-                        htmlFor={`d-${k}`}
-                      >
-                        <Text
-                          id={`d-${k}`}
-                          inputMode="numeric"
-                          value={String(infra[k] ?? 0)}
-                          onChange={(v) =>
-                            setDetailedField("medicalInfrastructure", {
-                              ...infra,
-                              [k]: count(v),
-                            })
-                          }
-                        />
-                      </Field>
-                    ))}
-                  </div>
-                  {bedSum === 0 && (
+                  <>
+                    <h3 className="text-sm font-semibold">
+                      {t("abdm_hfr_infrastructure")}
+                    </h3>
                     <p className="text-muted-foreground text-xs">
-                      {t("abdm_hfr_beds_zero_hint")}
+                      {t("abdm_hfr_infrastructure_help")}
                     </p>
-                  )}
-                </div>
-                <h4 className="text-xs font-semibold">
-                  {t("abdm_hfr_beds_not_counted")}
-                </h4>
-                <div className="grid gap-3 sm:grid-cols-4">
-                  {OTHER_COUNT_FIELDS.map((k) => (
-                    <Field
-                      key={k}
-                      labelKey={`abdm_hfr_${k}`}
-                      htmlFor={`d-${k}`}
-                    >
-                      <Text
-                        id={`d-${k}`}
-                        inputMode="numeric"
-                        value={String(infra[k] ?? 0)}
-                        onChange={(v) =>
-                          setDetailedField("medicalInfrastructure", {
-                            ...infra,
-                            [k]: count(v),
-                          })
-                        }
-                      />
-                    </Field>
-                  ))}
-                </div>
-                </>
+                    {/* The total is derived: the sum of the 6 counts below, the rule the registry applies.
+                  Every count starts at 0, so the sum is always right and never typed. */}
+                    <div className="grid gap-3 rounded-md border p-3">
+                      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                        <span className="text-sm font-medium">
+                          {t("abdm_hfr_totalNumberOfBeds")}
+                        </span>
+                        <span className="text-2xl font-semibold tabular-nums">
+                          {bedSum}
+                        </span>
+                        <span className="text-muted-foreground text-xs">
+                          {t("abdm_hfr_beds_total_derived")}
+                        </span>
+                      </div>
+                      <div className="grid gap-3 sm:grid-cols-3">
+                        {BED_SUM_FIELDS.map((k) => (
+                          <Field
+                            key={k}
+                            labelKey={`abdm_hfr_${k}`}
+                            htmlFor={`d-${k}`}
+                          >
+                            <Text
+                              id={`d-${k}`}
+                              inputMode="numeric"
+                              value={String(infra[k] ?? 0)}
+                              onChange={(v) =>
+                                setDetailedField("medicalInfrastructure", {
+                                  ...infra,
+                                  [k]: count(v),
+                                })
+                              }
+                            />
+                          </Field>
+                        ))}
+                      </div>
+                      {bedSum === 0 && (
+                        <p className="text-muted-foreground text-xs">
+                          {t("abdm_hfr_beds_zero_hint")}
+                        </p>
+                      )}
+                    </div>
+                    <h4 className="text-xs font-semibold">
+                      {t("abdm_hfr_beds_not_counted")}
+                    </h4>
+                    <div className="grid gap-3 sm:grid-cols-4">
+                      {OTHER_COUNT_FIELDS.map((k) => (
+                        <Field
+                          key={k}
+                          labelKey={`abdm_hfr_${k}`}
+                          htmlFor={`d-${k}`}
+                        >
+                          <Text
+                            id={`d-${k}`}
+                            inputMode="numeric"
+                            value={String(infra[k] ?? 0)}
+                            onChange={(v) =>
+                              setDetailedField("medicalInfrastructure", {
+                                ...infra,
+                                [k]: count(v),
+                              })
+                            }
+                          />
+                        </Field>
+                      ))}
+                    </div>
+                  </>
                 )}
 
                 {Boolean(general.hasPharmacy) &&

@@ -20,7 +20,7 @@ import careApi, { type AbdmFetchedRecord } from "@/lib/careApi";
 import { query } from "@/lib/request";
 import { useQuery } from "@tanstack/react-query";
 import { Download, FileText } from "lucide-react";
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 
 /**
  * Renders 1 decrypted FHIR R4 document bundle another facility pushed (ADR-014). The bundle
@@ -107,15 +107,27 @@ function period(value: unknown): string {
   return start && end ? `${start} – ${end}` : start || end;
 }
 
+/** fullUrl and `Type/id` of every entry, built once per bundle: a scan per reference was quadratic. */
+const indexes = new WeakMap<Bundle, Map<string, Resource>>();
+
+function indexOf(bundle: Bundle): Map<string, Resource> {
+  let index = indexes.get(bundle);
+  if (!index) {
+    index = new Map();
+    for (const { fullUrl, resource } of bundle.entry ?? []) {
+      if (!resource) continue;
+      if (fullUrl && !index.has(fullUrl)) index.set(fullUrl, resource);
+      const local = `${resource.resourceType}/${resource.id}`;
+      if (!index.has(local)) index.set(local, resource);
+    }
+    indexes.set(bundle, index);
+  }
+  return index;
+}
+
 function resolve(bundle: Bundle, reference: unknown): Resource | undefined {
   const ref = str(obj(reference).reference);
-  if (!ref) return undefined;
-  for (const entry of bundle.entry ?? []) {
-    if (entry.fullUrl === ref) return entry.resource;
-    const r = entry.resource;
-    if (r && `${r.resourceType}/${r.id}` === ref) return r;
-  }
-  return undefined;
+  return ref ? indexOf(bundle).get(ref) : undefined;
 }
 
 function Attachment({ value, t }: { value: unknown; t: T }) {
@@ -339,7 +351,13 @@ const HEADER_TYPES = new Set([
   "Organization",
 ]);
 
-function Sections({ bundle, t }: { bundle: Bundle; t: T }) {
+const Sections = memo(function Sections({
+  bundle,
+  t,
+}: {
+  bundle: Bundle;
+  t: T;
+}) {
   const composition = (bundle.entry ?? [])
     .map((e) => e.resource)
     .find((r) => r?.resourceType === "Composition");
@@ -394,7 +412,7 @@ function Sections({ bundle, t }: { bundle: Bundle; t: T }) {
       ))}
     </div>
   );
-}
+});
 
 function compositionHeader(bundle: Bundle) {
   const composition = (bundle.entry ?? [])
@@ -435,10 +453,14 @@ export default function FhirRecordViewer({
     () => (bundle ? compositionHeader(bundle) : null),
     [bundle],
   );
+  const rawJson = useMemo(
+    () => (bundle && raw ? JSON.stringify(bundle, null, 2) : ""),
+    [bundle, raw],
+  );
   const download = () => {
     if (!bundle) return;
     const url = URL.createObjectURL(
-      new Blob([JSON.stringify(bundle, null, 2)], {
+      new Blob([rawJson || JSON.stringify(bundle, null, 2)], {
         type: "application/fhir+json",
       }),
     );
@@ -517,9 +539,9 @@ export default function FhirRecordViewer({
             <Sections bundle={bundle} t={t} />
           </div>
         )}
-        {bundle && raw && (
+        {rawJson && (
           <pre className="bg-muted max-h-[60vh] overflow-auto rounded p-3 text-xs">
-            {JSON.stringify(bundle, null, 2)}
+            {rawJson}
           </pre>
         )}
 

@@ -1,6 +1,6 @@
 import { type ComponentType, Suspense, lazy } from "react";
 import { rememberFacility } from "@/lib/facility";
-import { Network } from "lucide-react";
+import { Network, ScanQrCode } from "lucide-react";
 // Static: an override renders inside the host tree with no Suspense boundary of its own.
 import AddFacilitySheetOverride from "@/components/abdm/add-facility-sheet-override";
 import AbdmSettingsNavOverride from "@/components/abdm/settings-nav-override";
@@ -46,15 +46,13 @@ const AbdmFacilitySetupPage = lazy(
 const AbdmHfrOnboardingWizard = lazy(
   () => import("@/components/abdm/hfr-onboarding-wizard"),
 );
-const AbdmDeveloperPage = lazy(
-  () => import("@/components/abdm/dev/developer-page"),
-);
 const AbdmAdminDashboard = lazy(
   () => import("@/components/abdm/admin-dashboard"),
 );
 const AbdmPatientRecordsPage = lazy(
   () => import("@/components/abdm/patient-records-page"),
 );
+const AbdmScanNavItem = lazy(() => import("@/components/abdm/scan-nav-item"));
 const AbdmAddFacilityWizard = lazy(
   () => import("@/components/abdm/add-facility-wizard"),
 );
@@ -125,13 +123,6 @@ const manifest = {
         <AbdmAddFacilityWizard />
       </Suspense>
     ),
-    // The developer explorer: always open to superusers. `?facility=` scopes it to one
-    // facility: what a facility's ABDM manager sees; superusers may leave it off.
-    "/abdm/developer": () => (
-      <Suspense fallback={null}>
-        <AbdmDeveloperPage />
-      </Suspense>
-    ),
     // Instance level, superuser: bridge, gateway session, every facility's registration.
     "/admin/abdm": () => (
       <Suspense fallback={null}>
@@ -161,6 +152,22 @@ const manifest = {
   // ADR-017: "My HPR ID" is a section of the user profile page, not a route. The host builds a
   // `userNavItems` entry into `/facility/:facilityId/users/:username/<url>` with no fallback
   // (care_fe nav-user.tsx:123-131), so outside a facility that link went to `/facility/undefined/`.
+  // The facility sidebar (care_fe facility-nav.tsx, plugin `navItems`). "ABDM Scan" is a button,
+  // not a link: `element` replaces the host's menu item (nav-main.tsx), and it opens the facility's
+  // Scan & Share QRs in a dialog. `url` is required by the host type and unused.
+  navItems: [
+    {
+      id: "abdm.scan",
+      name: "ABDM Scan",
+      url: "abdm/scan",
+      icon: <ScanQrCode />,
+      element: (
+        <Suspense fallback={null}>
+          <AbdmScanNavItem />
+        </Suspense>
+      ),
+    },
+  ],
   adminNavItems: [
     {
       name: "ABDM",

@@ -1,33 +1,19 @@
 import { type FieldHelpContent } from "@/components/abdm/field-help";
 import FacilityProfessionalsCard from "@/components/abdm/facility-professionals-card";
 import RegistryCard from "@/components/abdm/registry-card";
-import DevFooter from "@/components/abdm/dev/dev-footer";
+import ScanShareCountersCard from "@/components/abdm/scan-share-counters-card";
 import PageHeadTitle from "@/components/common/page-head-title";
 import PluginComponent from "@/components/common/plugin-component";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useTranslation } from "@/hooks/use-translation";
 import { facilityStatus } from "@/components/abdm/nhpr-shared";
 import careApi, { type AbdmFacilityConfigUpdate } from "@/lib/careApi";
-import {
-  type RegistryFacilityConfig,
-  saveCounters,
-} from "@/lib/api/registry";
+import { type RegistryFacilityConfig } from "@/lib/api/registry";
 import { mutate, query } from "@/lib/request";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { QrCode, X } from "lucide-react";
-import { QRCodeSVG } from "qrcode.react";
 import { useEffect, useMemo, useState } from "react";
 
 /**
@@ -55,63 +41,13 @@ const blankConfig: RegistryFacilityConfig = {
 };
 
 const HIP_NAME_RE = /^[A-Za-z0-9 ]{1,15}$/;
-// The 2 typed fields (ADR-016). The HFR id and name come from a registry link.
-const editableConfigKeys = ["hip_name", "counters"] as const;
+// The typed field (ADR-016). The HFR id and name come from a registry link; Scan & Share QRs are
+// saved on their own (scan-share-counters-card.tsx).
+const editableConfigKeys = ["hip_name"] as const;
 
-/**
- * 1 counter's Scan and Share QR: care_abdm_be builds the PHR app URL from the facility's HIP
- * service id and the counter code (`identity/abha/counter_qr/`), so there is no template here.
- */
-function CounterQr({
-  facilityId,
-  hipId,
-  counter,
-}: {
-  facilityId: string;
-  hipId: string;
-  counter: string;
-}) {
-  const { t } = useTranslation();
-  const qr = useQuery({
-    queryKey: ["abdm", "facility", facilityId, "counter-qr", hipId, counter],
-    queryFn: query(careApi.counterQr, {
-      pathParams: { facilityId },
-      queryParams: { counter },
-      silent: true,
-    }),
-    enabled: Boolean(hipId),
-    staleTime: Infinity,
-    retry: false,
-  });
-  if (!hipId)
-    return (
-      <span className="text-muted-foreground text-xs">
-        {t("abdm_reg_qr_needs_hip")}
-      </span>
-    );
-  if (qr.isLoading) return <Skeleton className="size-40" />;
-  if (!qr.data?.url)
-    return (
-      <span className="text-muted-foreground text-xs">
-        {t("abdm_qr_unavailable")}
-      </span>
-    );
-  return (
-    <>
-      <QRCodeSVG
-        value={qr.data.url}
-        size={160}
-        marginSize={1}
-        className="rounded bg-white p-1"
-      />
-      <span className="text-muted-foreground w-full truncate text-center font-mono text-[10px]">
-        {qr.data.url}
-      </span>
-    </>
-  );
-}
-
-function editablePayload(config: RegistryFacilityConfig): AbdmFacilityConfigUpdate {
+function editablePayload(
+  config: RegistryFacilityConfig,
+): AbdmFacilityConfigUpdate {
   return { hip_name: config.hip_name, counters: config.counters };
 }
 
@@ -177,8 +113,8 @@ export default function AbdmFacilitySetupPage({
     unknown,
     AbdmFacilityConfigUpdate
   >({
-    // Counters live in this browser; only a changed HIP name of a linked facility goes to
-    // care_abdm_be (`hrp/add_update/` registers the services again under the new name).
+    // Only a changed HIP name of a linked facility goes to care_abdm_be (`hrp/add_update/`
+    // registers the services again under the new name).
     mutationFn: async (body) => {
       const current = settings.data ?? blankConfig;
       if (current.facility_id && body.hip_name !== current.hip_name) {
@@ -187,8 +123,7 @@ export default function AbdmFacilitySetupPage({
           silent: true,
         })(body);
       }
-      saveCounters(facilityId, body.counters);
-      return { ...current, counters: body.counters };
+      return current;
     },
     onMutate: () => setActionError(undefined),
     onSuccess: applyResult,
@@ -210,7 +145,6 @@ export default function AbdmFacilitySetupPage({
       setActionError(errorMessage(error, t("abdm_hrp_register_failed"))),
   });
 
-
   const saved = settings.data;
   const dirty = useMemo(() => {
     if (!saved) return false;
@@ -223,16 +157,6 @@ export default function AbdmFacilitySetupPage({
     Boolean(config.hip_name) && !HIP_NAME_RE.test(config.hip_name);
 
   const busy = save.isPending || hrp.isPending;
-  const [newCounter, setNewCounter] = useState("");
-  const counterValid = /^[A-Za-z0-9]{1,20}$/.test(newCounter);
-  const counterDuplicate = config.counters.some(
-    (c) => c.toLowerCase() === newCounter.toLowerCase(),
-  );
-  const addCounter = () => {
-    if (!counterValid || counterDuplicate) return;
-    update({ counters: [...config.counters, newCounter] });
-    setNewCounter("");
-  };
   // The QR carries the HIP service id the gateway issued; there is none before registration.
   const qrHipId = config.hip_id ?? "";
   const update = (next: Partial<RegistryFacilityConfig>) =>
@@ -315,101 +239,11 @@ export default function AbdmFacilitySetupPage({
               {/* The facility's members and their HPR IDs (facility admins). */}
               <FacilityProfessionalsCard facilityId={facilityId} />
 
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2">
-                    <QrCode className="text-muted-foreground size-4" />
-                    {t("abdm_section_scan_share")}
-                  </CardTitle>
-                  <CardDescription>
-                    {t("abdm_section_scan_share_help")}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="grid gap-4">
-                  <div className="grid gap-1.5">
-                    <Label htmlFor="abdm-new-counter">
-                      {t("abdm_counter_code")}
-                    </Label>
-                    <div className="flex gap-2">
-                      <Input
-                        id="abdm-new-counter"
-                        value={newCounter}
-                        maxLength={20}
-                        placeholder="OPD1"
-                        onChange={(e) => setNewCounter(e.target.value.trim())}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            addCounter();
-                          }
-                        }}
-                      />
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={!counterValid || counterDuplicate}
-                        onClick={addCounter}
-                      >
-                        {t("abdm_add_counter")}
-                      </Button>
-                    </div>
-                    <p className="text-muted-foreground text-xs">
-                      {t("abdm_counter_code_help")}
-                    </p>
-                  </div>
-                  <p className="text-muted-foreground text-xs">
-                    {t("abdm_reg_counters_local")}
-                  </p>
-                  {config.counters.length === 0 ? (
-                    <p className="text-muted-foreground text-sm">
-                      {t("abdm_no_counters")}
-                    </p>
-                  ) : (
-                    <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                      {config.counters.map((code) => {
-                        return (
-                          <li
-                            key={code}
-                            className="flex flex-col items-center gap-2 rounded-lg border p-3"
-                          >
-                            <div className="flex w-full items-center justify-between">
-                              <span className="font-mono text-sm font-medium">
-                                {code}
-                              </span>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                aria-label={t("abdm_remove_counter")}
-                                onClick={() =>
-                                  update({
-                                    counters: config.counters.filter(
-                                      (c) => c !== code,
-                                    ),
-                                  })
-                                }
-                              >
-                                <X className="size-4" />
-                              </Button>
-                            </div>
-                            <CounterQr
-                              facilityId={facilityId}
-                              hipId={qrHipId}
-                              counter={code}
-                            />
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </CardContent>
-              </Card>
+              {/* Scan & Share QRs, each tied to a healthcare service or location queue. */}
+              <ScanShareCountersCard facilityId={facilityId} hipId={qrHipId} />
             </>
           )}
         </div>
-
-        <DevFooter filters={{ facility: facilityId }} />
 
         {/* Sticky, not fixed: the host renders this page inside its scrolling
             <main>, so a fixed bar would sit under the host sidebar. */}

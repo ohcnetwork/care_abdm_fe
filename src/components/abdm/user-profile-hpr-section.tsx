@@ -1,4 +1,3 @@
-import DevFooter from "@/components/abdm/dev/dev-footer";
 import HpidCreateWizard from "@/components/abdm/hpid-create-wizard";
 import HprDocuments from "@/components/abdm/hpr-documents";
 import HprLoginDialog from "@/components/abdm/hpr-login-dialog";
@@ -62,7 +61,8 @@ import {
   formatHprNumber,
 } from "@/lib/api/registry";
 import { activeFacility } from "@/lib/facility";
-import { getHeaders, mutate, query } from "@/lib/request";
+import { mutate, query } from "@/lib/request";
+import { useAuthedFile } from "@/hooks/use-authed-file";
 import { cn } from "@/lib/utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -81,7 +81,7 @@ import {
   Unlink,
   Upload,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 /**
  * Slot: `UserProfileSections` (care_fe pluginTypes.ts:141-146), mounted on the user profile summary
@@ -323,7 +323,8 @@ export default function AbdmUserProfileSection({
                     variant="outline"
                     onClick={() => setLinkOpen((o) => !o)}
                   >
-                    <IdCard className="size-4" /> {t("abdm_hpr_option_enter_id")}
+                    <IdCard className="size-4" />{" "}
+                    {t("abdm_hpr_option_enter_id")}
                   </Button>
                 </HprOption>
                 <HprOption
@@ -522,8 +523,6 @@ export default function AbdmUserProfileSection({
               </CardFooter>
             </Card>
           )}
-          {/* ADR-018: the M4 exchanges of this deployment, collapsed, last in the column. */}
-          <DevFooter filters={{ module: "m4" }} />
         </div>
 
         {/* Create an HPR ID. The Aadhaar page of the registry opens in a new tab. */}
@@ -636,7 +635,9 @@ export default function AbdmUserProfileSection({
           <SheetContent size="md">
             <SheetHeader>
               <SheetTitle>{t("abdm_reg_hpr_card")}</SheetTitle>
-              <SheetDescription>{t("abdm_reg_hpr_card_intro")}</SheetDescription>
+              <SheetDescription>
+                {t("abdm_reg_hpr_card_intro")}
+              </SheetDescription>
             </SheetHeader>
             <SheetBody>{sheet === "card" && <HprCardImage />}</SheetBody>
           </SheetContent>
@@ -687,14 +688,18 @@ function LinkByIdForm({
       }),
     onMutate: () => setError(undefined),
     onSuccess: (p) => {
-      qc.invalidateQueries({ queryKey: userId ? ["abdm", "member-hpr", userId] : hprQueryKey });
+      qc.invalidateQueries({
+        queryKey: userId ? ["abdm", "member-hpr", userId] : hprQueryKey,
+      });
       onLinked(p);
     },
     onError: (e) => setError(errorMessage(e, t("abdm_reg_link_failed"))),
   });
   return (
     <div className="grid gap-2 text-sm">
-      <Label htmlFor={`abdm-link-hpr-${userId ?? "me"}`}>{t("abdm_hpr_id")}</Label>
+      <Label htmlFor={`abdm-link-hpr-${userId ?? "me"}`}>
+        {t("abdm_hpr_id")}
+      </Label>
       <div className="flex gap-2">
         <Input
           id={`abdm-link-hpr-${userId ?? "me"}`}
@@ -717,7 +722,9 @@ function LinkByIdForm({
           {t("abdm_reg_link")}
         </Button>
       </div>
-      <p className="text-muted-foreground text-xs">{t("abdm_reg_link_by_id_help")}</p>
+      <p className="text-muted-foreground text-xs">
+        {t("abdm_reg_link_by_id_help")}
+      </p>
       {error && <span className="text-destructive text-xs">{error}</span>}
     </div>
   );
@@ -726,29 +733,8 @@ function LinkByIdForm({
 /** The HPR ID card (`hpr/profile/card/`, a PNG), fetched with the CARE token. */
 function HprCardImage() {
   const { t } = useTranslation();
-  const [src, setSrc] = useState<string>();
-  const [error, setError] = useState<string>();
-  useEffect(() => {
-    let url: string | undefined;
-    const ctrl = new AbortController();
-    fetch(new URL(HPR_CARD_PATH, window.CARE_API_URL), {
-      headers: getHeaders(),
-      signal: ctrl.signal,
-    })
-      .then(async (res) => {
-        if (!res.ok) {
-          const body = await res.json().catch(() => ({}));
-          throw new Error(body.errors?.[0]?.msg ?? `HTTP ${res.status}`);
-        }
-        url = URL.createObjectURL(await res.blob());
-        setSrc(url);
-      })
-      .catch((e) => e.name !== "AbortError" && setError(String(e.message)));
-    return () => {
-      ctrl.abort();
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, []);
+  const { file, error } = useAuthedFile(HPR_CARD_PATH);
+  const src = file?.src;
   if (error)
     return (
       <Alert variant="destructive">
@@ -760,7 +746,11 @@ function HprCardImage() {
   if (!src) return <Skeleton className="aspect-[1.6] w-full rounded-xl" />;
   return (
     <div className="grid gap-3">
-      <img src={src} alt={t("abdm_reg_hpr_card")} className="w-full rounded-xl border" />
+      <img
+        src={src}
+        alt={t("abdm_reg_hpr_card")}
+        className="w-full rounded-xl border"
+      />
       <a
         href={src}
         download="hpr-card.png"
@@ -854,7 +844,10 @@ function ChangePassword() {
     onError: (e) => setError(errorMessage(e, t("abdm_reg_password_failed"))),
   });
   return (
-    <Block title={t("abdm_reg_change_password")} help={t("abdm_reg_password_rule")}>
+    <Block
+      title={t("abdm_reg_change_password")}
+      help={t("abdm_reg_password_rule")}
+    >
       <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
         <Input
           type="password"
@@ -920,7 +913,10 @@ function ContactMobile() {
   });
   const busy = send.isPending || verify.isPending;
   return (
-    <Block title={t("abdm_reg_contact_mobile")} help={t("abdm_reg_contact_mobile_help")}>
+    <Block
+      title={t("abdm_reg_contact_mobile")}
+      help={t("abdm_reg_contact_mobile_help")}
+    >
       <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
         <Input
           inputMode="numeric"
@@ -996,7 +992,10 @@ function ContactEmail() {
   const busy = send.isPending || verify.isPending;
   const valid = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email);
   return (
-    <Block title={t("abdm_reg_contact_email")} help={t("abdm_reg_contact_email_help")}>
+    <Block
+      title={t("abdm_reg_contact_email")}
+      help={t("abdm_reg_contact_email_help")}
+    >
       <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
         <Input
           type="email"
@@ -1089,7 +1088,9 @@ function MemberHprSection({
         <div className="sm:w-1/4">
           <div className="my-1 text-sm leading-5">
             <p className="mb-2 font-semibold">{t("abdm_reg_member_title")}</p>
-            <p className="text-muted-foreground">{t("abdm_reg_member_intro")}</p>
+            <p className="text-muted-foreground">
+              {t("abdm_reg_member_intro")}
+            </p>
           </div>
         </div>
         <div className="grid gap-3 sm:w-3/4">
@@ -1161,7 +1162,9 @@ function MemberHprSection({
                   )}
                 </>
               )}
-              {error && <span className="text-destructive text-xs">{error}</span>}
+              {error && (
+                <span className="text-destructive text-xs">{error}</span>
+              )}
             </CardContent>
             {p && (
               <CardFooter className="border-t">

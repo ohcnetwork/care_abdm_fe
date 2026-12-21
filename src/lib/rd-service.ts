@@ -46,10 +46,10 @@ async function probe(port: number): Promise<Device | null> {
 
 export async function findDevice(): Promise<Device> {
   if (cached && (await probe(Number(new URL(cached.base).port)))) return cached;
-  for (const port of PORTS) {
-    const device = await probe(port);
-    if (device) return (cached = device);
-  }
+  // All ports at once: one after another took up to 30 s when no device was attached.
+  const found = await Promise.all(PORTS.map(probe));
+  const device = found.find(Boolean);
+  if (device) return (cached = device);
   throw new RdServiceError(
     "No ready RD device found. Connect the fingerprint or iris device and start its RD service.",
   );
@@ -75,6 +75,8 @@ export async function capturePid(
       method: "CAPTURE",
       headers: { "Content-Type": "text/xml", Accept: "text/xml" },
       body: pidOptions(modality, env),
+      // The device itself gives up after the PidOptions timeout (15 s).
+      signal: AbortSignal.timeout(30_000),
     });
     xml = await res.text();
   } catch {

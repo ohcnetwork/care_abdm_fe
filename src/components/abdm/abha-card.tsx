@@ -8,8 +8,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { useTranslation } from "@/hooks/use-translation";
 import { abhaFileUrl } from "@/lib/api/identity";
-import { getHeaders } from "@/lib/request";
-import { useEffect, useState } from "react";
+import { useAuthedFile } from "@/hooks/use-authed-file";
 
 /**
  * The ABHA card as the API returned it, to view and download (CRT_ABHA_114, VRFY_ABHA_404).
@@ -23,47 +22,6 @@ const EXTENSIONS: Record<string, string> = {
   "image/png": "png",
   "image/jpeg": "jpg",
 };
-
-/** Fetch the authenticated card binary into an object URL. */
-function useAuthedFile(url: string | null) {
-  const [file, setFile] = useState<{ src: string; type: string }>();
-  const [error, setError] = useState<string>();
-  useEffect(() => {
-    if (!url) return;
-    let objectUrl: string | undefined;
-    const ctrl = new AbortController();
-    setFile(undefined);
-    setError(undefined);
-    fetch(new URL(url, window.CARE_API_URL), {
-      headers: getHeaders(),
-      signal: ctrl.signal,
-    })
-      .then(async (res) => {
-        if (!res.ok) {
-          const body = await res.json().catch(() => ({}));
-          const first = Array.isArray(body.errors) ? body.errors[0] : undefined;
-          throw new Error(
-            first?.msg ?? body.message ?? body.errors ?? `HTTP ${res.status}`,
-          );
-        }
-        const blob = await res.blob();
-        const type =
-          (res.headers.get("Content-Type") ?? blob.type ?? "")
-            .split(";")[0]
-            .trim() || "image/png";
-        objectUrl = URL.createObjectURL(blob);
-        setFile({ src: objectUrl, type });
-      })
-      .catch((e) => {
-        if (e.name !== "AbortError") setError(String(e.message ?? e));
-      });
-    return () => {
-      ctrl.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [url]);
-  return { file, error };
-}
 
 export default function AbhaCardDialog({
   abhaId,

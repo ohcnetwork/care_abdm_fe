@@ -9,13 +9,13 @@ import {
   type BeAbhaSession,
   abhaMethodRoutes,
 } from "@/lib/api/identity";
-import { mutate, query } from "@/lib/request";
+import { mutate, query, retryNetworkOnly } from "@/lib/request";
 import { type Modality, RdServiceError, capturePid } from "@/lib/rd-service";
 import { cn } from "@/lib/utils";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Eye, Fingerprint, ScanFace, UserPen } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /**
  * Ways to create an ABHA besides the Aadhaar OTP (care_abdm_be M1):
@@ -97,6 +97,12 @@ export default function AltEnrolPanel({
   return <BiometricEnrol modality={method} {...shared} />;
 }
 
+type Text = string | null | undefined;
+const faceVerified = (status: Text, step: Text) =>
+  step === "face_verified" || /verified|success/i.test(status ?? "");
+const faceFailed = (status: Text) =>
+  /fail|reject|denied|expired/i.test(status ?? "");
+
 function FaceEnrol({
   aadhaar,
   mobile,
@@ -122,29 +128,35 @@ function FaceEnrol({
     onError: (e) => onError(relayMessage(e, generic)),
   });
 
-  const waiting = !!session && !complete.isPending && !complete.isSuccess;
-  const status = useQuery({
+  // Completed once per session: retrying a refused completion on every render was an endless loop.
+  const completedFor = useRef<string | undefined>(undefined);
+  const status = useQuery<BeAbhaSession>({
     queryKey: ["abdm", "enrol-face", session?.id],
     queryFn: query(abhaMethodRoutes.enrolFaceStatus, {
       pathParams: { session: session?.id ?? "" },
       silent: true,
     }),
-    enabled: waiting,
-    refetchInterval: waiting ? 3000 : false,
+    enabled: !!session,
+    // Until the face check ends, for at most ~10 minutes if the person walks away.
+    refetchInterval: (q) =>
+      faceVerified(q.state.data?.face_status, q.state.data?.step) ||
+      faceFailed(q.state.data?.face_status) ||
+      q.state.dataUpdateCount > 200
+        ? false
+        : 3000,
     retry: false,
   });
 
   const s = status.data ?? session;
-  const verified =
-    s?.step === "face_verified" ||
-    /verified|success/i.test(s?.face_status ?? "");
-  const failed = /fail|reject|denied|expired/i.test(s?.face_status ?? "");
+  const verified = faceVerified(s?.face_status, s?.step);
+  const failed = faceFailed(s?.face_status);
 
+  const { mutate: completeEnrol } = complete;
   useEffect(() => {
-    if (verified && session && !complete.isPending && !complete.isSuccess) {
-      complete.mutate({ session: session.id, aadhaar, mobile });
-    }
-  }, [verified, session, complete, aadhaar, mobile]);
+    if (!verified || !session || completedFor.current === session.id) return;
+    completedFor.current = session.id;
+    completeEnrol({ session: session.id, aadhaar, mobile });
+  }, [verified, session, completeEnrol, aadhaar, mobile]);
 
   useEffect(() => {
     if (failed) onError(t("abdm_face_failed"));
@@ -291,11 +303,13 @@ function DemographicEnrol({
   const [address, setAddress] = useState("");
 
   const states = useQuery({
+    retry: retryNetworkOnly,
     queryKey: ["abdm", "lgd", "states"],
     queryFn: query(abhaMethodRoutes.lgdStates, { silent: true }),
     staleTime: Infinity,
   });
   const districts = useQuery({
+    retry: retryNetworkOnly,
     queryKey: ["abdm", "lgd", "districts", state],
     queryFn: query(abhaMethodRoutes.lgdDistricts, {
       pathParams: { stateCode: state },

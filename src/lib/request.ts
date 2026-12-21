@@ -149,21 +149,34 @@ export function getHeaders(additionalHeaders?: HeadersInit) {
 }
 
 export async function getResponseBody<TData>(res: Response): Promise<TData> {
-  if (!(res.headers.get("content-length") !== "0")) {
+  if (res.headers.get("content-length") === "0") {
     return null as TData;
   }
-
-  const isJson = res.headers.get("content-type")?.includes("application/json");
-
-  if (!isJson) {
-    return (await res.text()) as TData;
+  // Read once: a body cannot be read again after a failed `res.json()`.
+  const text = await res.text();
+  if (!res.headers.get("content-type")?.includes("application/json")) {
+    return text as TData;
   }
-
   try {
-    return await res.json();
+    return JSON.parse(text) as TData;
   } catch {
-    return (await res.text()) as TData;
+    return text as TData;
   }
+}
+
+/**
+ * Every call ends: ABDM relays can hang, and a fetch with no deadline leaves a mutation pending
+ * (a spinner that never stops). The backend gives up on ABDM after ABDM_HTTP_TIMEOUT (30 s) per
+ * call, so 90 s covers a view that makes a few of them.
+ */
+export const REQUEST_TIMEOUT_MS = 90_000;
+
+export function withTimeout(
+  signal?: AbortSignal,
+  ms = REQUEST_TIMEOUT_MS,
+): AbortSignal {
+  const timeout = AbortSignal.timeout(ms);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
 /**
@@ -234,7 +247,7 @@ async function request<Route extends ApiRoute<unknown, unknown>>(
   const fetchOptions: RequestInit = {
     method: call.method,
     headers: getHeaders(options?.headers),
-    signal: options?.signal,
+    signal: withTimeout(options?.signal),
   };
 
   if (call.body !== undefined && call.method !== HttpMethod.GET) {
@@ -245,7 +258,12 @@ async function request<Route extends ApiRoute<unknown, unknown>>(
 
   try {
     res = await fetch(url, fetchOptions);
-  } catch {
+  } catch (error) {
+    // A cancelled query stays an AbortError so TanStack Query treats it as cancelled.
+    if (options?.signal?.aborted) throw error;
+    if (error instanceof DOMException && error.name === "TimeoutError") {
+      throw new Error("The server took too long to answer. Try again.");
+    }
     throw new Error("Network Error");
   }
 
@@ -296,5 +314,12 @@ const mutate = <Route extends ApiRoute<unknown, unknown>>(
     return request(route, { ...options, body: variables });
   };
 };
+
+/**
+ * `retry` for reads: try a dropped connection once more, never a refusal. The host's default
+ * retries every error three times with backoff, which held a 4xx page on its skeleton.
+ */
+export const retryNetworkOnly = (failures: number, error: unknown) =>
+  !(error instanceof HttpError) && failures < 1;
 
 export { request, query, mutate };

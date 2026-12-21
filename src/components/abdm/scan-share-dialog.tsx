@@ -1,4 +1,6 @@
 import { relayMessage } from "@/components/abdm/abha-wizard";
+import { ScanQrBoard } from "@/components/abdm/scan-share-qr";
+import { useCounters } from "@/components/abdm/scan-share-shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,86 +13,95 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useTranslation } from "@/hooks/use-translation";
-import { scanShareRoutes } from "@/lib/api/identity";
+import { scanShareRoutes, tokenLabel } from "@/lib/api/identity";
 import { query } from "@/lib/request";
-import { cn } from "@/lib/utils";
 import { useQuery } from "@tanstack/react-query";
-import { Printer, QrCode, Search, Ticket, UserRound } from "lucide-react";
-import { QRCodeSVG } from "qrcode.react";
+import { QrCode, Search, Ticket, UserRound } from "lucide-react";
 import { useState } from "react";
 
+// CARE's Select cannot hold an empty value.
+const ANY_COUNTER = "any";
+
 /**
- * Scan & Share at the desk (care_abdm_be). A person scans the counter QR in the PHR app; the
- * backend registers or matches the patient and puts them in today's "ABDM Scan and Share
- * Queue" with a CARE token, whose number the PHR app shows. The desk types that number here
- * to open the patient. Tab two prints the QR for a counter.
+ * Scan & Share at the desk (care_abdm_be). A person scans a QR in the PHR app; the backend
+ * registers or matches the patient and gives them the next CARE token in the primary queue of
+ * the QR's healthcare service or location, whose number the PHR app shows. The desk types that
+ * number here to open the patient. Tab two shows the facility's QRs.
  */
 export default function ScanShareDialog({
+  facilityId,
   open,
   onOpenChange,
   onOpenPatient,
 }: {
+  facilityId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onOpenPatient: (patientId: string) => void;
 }) {
   const { t } = useTranslation();
-  const [tab, setTab] = useState<"token" | "qr">("token");
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("abdm_scan_share")}</DialogTitle>
           <DialogDescription>{t("abdm_scan_share_help")}</DialogDescription>
         </DialogHeader>
-        <div className="bg-muted grid grid-cols-2 gap-1 rounded-lg p-1">
-          {(
-            [
-              ["token", Ticket, t("abdm_scan_share_by_token")],
-              ["qr", QrCode, t("abdm_counter_qr")],
-            ] as const
-          ).map(([key, Icon, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setTab(key)}
-              className={cn(
-                "flex items-center justify-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium transition",
-                tab === key
-                  ? "bg-background shadow-sm"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              <Icon className="size-4" /> {label}
-            </button>
-          ))}
-        </div>
-        {tab === "token" ? (
-          <TokenLookup onOpenPatient={onOpenPatient} />
-        ) : (
-          <CounterQrPanel />
-        )}
+        <Tabs defaultValue="token">
+          <TabsList className="w-full">
+            <TabsTrigger value="token">
+              <Ticket /> {t("abdm_scan_share_by_token")}
+            </TabsTrigger>
+            <TabsTrigger value="qr">
+              <QrCode /> {t("abdm_counter_qr")}
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent value="token">
+            <TokenLookup
+              facilityId={facilityId}
+              onOpenPatient={onOpenPatient}
+            />
+          </TabsContent>
+          <TabsContent value="qr">
+            <ScanQrBoard
+              facilityId={facilityId}
+              onOpenPatient={onOpenPatient}
+            />
+          </TabsContent>
+        </Tabs>
       </DialogContent>
     </Dialog>
   );
 }
 
 function TokenLookup({
+  facilityId,
   onOpenPatient,
 }: {
+  facilityId: string;
   onOpenPatient: (patientId: string) => void;
 }) {
   const { t } = useTranslation();
+  const counters = useCounters(facilityId);
   const [value, setValue] = useState("");
+  const [counter, setCounter] = useState(ANY_COUNTER);
   const [token, setToken] = useState<string>();
 
   const found = useQuery({
-    queryKey: ["abdm", "scan-share", "token", token],
+    queryKey: ["abdm", "scan-share", "token", token, counter],
     queryFn: query(scanShareRoutes.scanShareByToken, {
-      queryParams: { token },
+      queryParams: { token, ...(counter !== ANY_COUNTER ? { counter } : {}) },
       silent: true,
     }),
     enabled: !!token,
@@ -122,6 +133,24 @@ function TokenLookup({
           <Search /> {t("abdm_find")}
         </Button>
       </form>
+      {(counters.data?.results.length ?? 0) > 0 && (
+        <div className="grid gap-1.5">
+          <Label htmlFor="abdm-share-counter">{t("abdm_qr_scanned_at")}</Label>
+          <Select value={counter} onValueChange={setCounter}>
+            <SelectTrigger id="abdm-share-counter" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ANY_COUNTER}>{t("abdm_qr_any")}</SelectItem>
+              {counters.data?.results.map((c) => (
+                <SelectItem key={c.id} value={c.id}>
+                  {c.resource.name} · {c.name || c.code}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
 
       {found.isFetching && <Skeleton className="h-16 w-full" />}
       {found.isError && (
@@ -137,7 +166,13 @@ function TokenLookup({
             <div className="flex items-center gap-2">
               <span className="font-semibold">{p.name}</span>
               <Badge variant="neutral" size="sm">
-                <Ticket /> {p.token.number}
+                <Ticket />{" "}
+                {tokenLabel(
+                  p.token as {
+                    number: number;
+                    category?: { shorthand?: string } | null;
+                  },
+                )}
               </Badge>
             </div>
             <div className="text-muted-foreground font-mono text-xs">
@@ -153,84 +188,6 @@ function TokenLookup({
           </div>
           <Button type="button" size="sm" onClick={() => onOpenPatient(p.id)}>
             <UserRound /> {t("abdm_open_patient")}
-          </Button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function CounterQrPanel() {
-  const { t } = useTranslation();
-  const [value, setValue] = useState("");
-  const [counter, setCounter] = useState<string>();
-
-  const qr = useQuery({
-    queryKey: ["abdm", "scan-share", "counter", counter],
-    queryFn: query(scanShareRoutes.counterQr, {
-      queryParams: { counter },
-      silent: true,
-    }),
-    enabled: !!counter,
-    retry: false,
-  });
-
-  const print = () => {
-    const svg = document.getElementById("abdm-counter-qr")?.outerHTML;
-    if (!svg || !qr.data) return;
-    const w = window.open("", "_blank", "width=480,height=640");
-    if (!w) return;
-    w.document.write(
-      `<html><head><title>${qr.data.counter}</title></head><body style="font-family:sans-serif;text-align:center;padding:32px">` +
-        `<h2>${t("abdm_counter_qr_print_title")}</h2>${svg}` +
-        `<p style="font-size:20px">${t("abdm_counter")}: <b>${qr.data.counter}</b></p>` +
-        `<p style="color:#666">${qr.data.hip_id}</p></body></html>`,
-    );
-    w.document.close();
-    w.focus();
-    w.print();
-  };
-
-  return (
-    <div className="grid gap-3">
-      <form
-        className="flex items-end gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (value.trim()) setCounter(value.trim());
-        }}
-      >
-        <div className="grid flex-1 gap-1.5">
-          <Label htmlFor="abdm-counter">{t("abdm_counter")}</Label>
-          <Input
-            id="abdm-counter"
-            value={value}
-            maxLength={20}
-            onChange={(e) =>
-              setValue(e.target.value.replace(/[^A-Za-z0-9]/g, ""))
-            }
-            placeholder="OPD1"
-          />
-        </div>
-        <Button type="submit" disabled={!value || qr.isFetching}>
-          <QrCode /> {t("abdm_show_qr")}
-        </Button>
-      </form>
-      {qr.isError && (
-        <Alert variant="destructive">
-          <AlertDescription>
-            {relayMessage(qr.error, t("abdm_error_generic"))}
-          </AlertDescription>
-        </Alert>
-      )}
-      {qr.data && (
-        <div className="flex flex-col items-center gap-3 rounded-lg border p-4">
-          <QRCodeSVG id="abdm-counter-qr" value={qr.data.url} size={220} />
-          <div className="text-muted-foreground text-center font-mono text-xs break-all">
-            {qr.data.hip_id} · {qr.data.counter}
-          </div>
-          <Button type="button" variant="outline" size="sm" onClick={print}>
-            <Printer /> {t("abdm_print")}
           </Button>
         </div>
       )}

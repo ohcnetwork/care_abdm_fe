@@ -35,7 +35,8 @@ import {
   abhaFileUrl,
 } from "@/lib/api/identity";
 import type { PatientAbhaStatus } from "@/lib/careApi";
-import { getHeaders, mutate, query } from "@/lib/request";
+import { mutate, query } from "@/lib/request";
+import { useAuthedFile } from "@/hooks/use-authed-file";
 import { cn } from "@/lib/utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -50,7 +51,7 @@ import {
   Smartphone,
   Unlink,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 
 /**
@@ -246,29 +247,8 @@ function QrDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const [src, setSrc] = useState<string>();
-  const [error, setError] = useState<string>();
-  useEffect(() => {
-    let url: string | undefined;
-    const ctrl = new AbortController();
-    fetch(new URL(abhaFileUrl(abhaId, "qr_code"), window.CARE_API_URL), {
-      headers: getHeaders(),
-      signal: ctrl.signal,
-    })
-      .then(async (res) => {
-        if (!res.ok) {
-          const body = await res.json().catch(() => ({}));
-          throw new Error(body.errors?.[0]?.msg ?? `HTTP ${res.status}`);
-        }
-        url = URL.createObjectURL(await res.blob());
-        setSrc(url);
-      })
-      .catch((e) => e.name !== "AbortError" && setError(String(e.message)));
-    return () => {
-      ctrl.abort();
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [abhaId]);
+  const { file, error } = useAuthedFile(abhaFileUrl(abhaId, "qr_code"));
+  const src = file?.src;
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-sm">

@@ -1,17 +1,8 @@
 import { BE } from "@/lib/api/be";
-import type {
-  AbdmAdminOverview,
-  AbdmBridgeState,
-  AbdmCallbackDetail,
-  AbdmCallbackSummary,
-  FacilityBridgeActionResponse,
-} from "@/lib/careApi";
+import type { AbdmAdminOverview, AbdmBridgeState } from "@/lib/careApi";
 import { HttpMethod, apiRoutes } from "@/lib/request";
 
-/**
- * The ABDM admin dashboard (superuser): `/api/care_abdm_be/admin/` (care_abdm_be branch
- * abdm-dev-explorer). The backend answers the upstream dashboard's shapes; only paths change.
- */
+/** The ABDM admin dashboard (superuser): `/api/care_abdm_be/admin/`. */
 const ADMIN = `${BE}/admin`;
 
 export const adminRoutes = apiRoutes({
@@ -31,17 +22,4 @@ export const adminRoutes = apiRoutes({
     method: HttpMethod.GET,
     TResponse: {} as AbdmAdminOverview,
   },
-  callbacks: {
-    path: `${ADMIN}/callbacks/`,
-    method: HttpMethod.GET,
-    TResponse: {} as { results: AbdmCallbackSummary[] },
-  },
-  callback: {
-    path: `${ADMIN}/callbacks/{callbackId}/`,
-    method: HttpMethod.GET,
-    TResponse: {} as AbdmCallbackDetail,
-  },
 });
-
-/** Kept for type users of the upstream bridge action shape. */
-export type { FacilityBridgeActionResponse };

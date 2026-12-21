@@ -33,7 +33,7 @@ care_abdm_be does more than the upstream backend.
 | M2 | Encounter ABDM tab: care context, link now, **notify, SMS**, **link token, consents held by other facilities and their data transfers** | `hip/*` |
 | M3 | Patient page records: consent requests, **refresh**, **re-fetch with narrower dates**, **transfer status**, **erasure**, FHIR viewer | `hiu/*` |
 | M4 | Facility ABDM setup, HFR link / onboarding, Add facility wizard, user profile HPR (login, register, HPID, documents) | `registry/*` |
-| Ops | Developer explorer (`/abdm/developer`, `?facility=` scoped) and admin dashboard (`/admin/abdm`) | `dev/*`, `admin/*`: care_abdm_be branch `abdm-dev-explorer`, `ABDM_DEVELOPER_MODE=true` |
+| Ops | Admin dashboard (`/admin/abdm`, superusers): bridge, gateway session, every facility's ABDM state | `admin/*` |
 
 ## Linking an ABHA at registration
 

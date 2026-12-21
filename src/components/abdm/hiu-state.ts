@@ -8,6 +8,7 @@ import { query } from "@/lib/request";
 import { useQuery } from "@tanstack/react-query";
 
 import type { BadgeTone } from "@/components/abdm/care-context-state";
+import { pollWhile } from "@/lib/poll";
 
 /**
  * Read side for the "Records from other facilities" card (ADR-014). Every answer from ABDM is
@@ -46,11 +47,9 @@ export function useHiuState(patientId: string, facilityId: string) {
       silent: true,
     }),
     retry: false,
-    refetchInterval: (q) => {
-      const state = q.state.data;
-      if (!state) return false;
-      return state.requests.some(requestInFlight) ? 10_000 : false;
-    },
+    refetchInterval: pollWhile<HiuState>((state) =>
+      state.requests.some(requestInFlight) ? 10_000 : false,
+    ),
   });
 }
 
