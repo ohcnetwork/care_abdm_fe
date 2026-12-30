@@ -4,6 +4,9 @@ import AbhaWizard, {
 } from "@/components/abdm/abha-wizard";
 import PluginComponent from "@/components/common/plugin-component";
 import AbhaAlreadyLinked from "@/components/abdm/abha-already-linked";
+import AbhaPatientMatches, {
+  usePatientMatches,
+} from "@/components/abdm/abha-patient-matches";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/hooks/use-translation";
@@ -46,10 +49,21 @@ type HostForm = {
 /** Filled from an ABHA, these cannot be changed on the form (VRFY_ABHA_101, 201, 102, 202, 306; CRT_ABHA_305). */
 type LockedField = "name" | "gender" | "age_or_dob" | "date_of_birth";
 
+const genderInput = () =>
+  document.querySelector('[name="gender"]')?.closest('[role="radiogroup"]');
+
+/** The host's date boxes together with its Date / Age switch; neither has a name to find it by. */
+function birthDateInput() {
+  for (const year of document.querySelectorAll('input[placeholder="YYYY"]')) {
+    const row = year.closest('[data-slot="form-item"]')?.parentElement;
+    if (row?.querySelector('[role="tablist"]')) return row;
+  }
+}
+
 /**
  * Keep `values` in the host form while `active`: any change to a locked field is put back at
- * once, and the host's own inputs for name and gender are made read-only where they can be
- * found. The date of birth has no named input in the host, so the revert alone holds it.
+ * once, and the host's own inputs are made read-only where they can be found. The date boxes
+ * keep their own text, so without `inert` they would show a typed date the form does not hold.
  */
 function useLockedFields(
   form: HostForm,
@@ -79,10 +93,8 @@ function useLockedFields(
         name.readOnly = true;
         name.setAttribute("aria-readonly", "true");
       }
-      const gender = document
-        .querySelector('[name="gender"]')
-        ?.closest('[role="radiogroup"]');
-      gender?.setAttribute("inert", "");
+      if (values.gender) genderInput()?.setAttribute("inert", "");
+      if (values.date_of_birth) birthDateInput()?.setAttribute("inert", "");
     };
     lock();
     const timer = window.setInterval(lock, 1000); // the host re-renders its inputs
@@ -95,10 +107,8 @@ function useLockedFields(
         name.readOnly = false;
         name.removeAttribute("aria-readonly");
       }
-      document
-        .querySelector('[name="gender"]')
-        ?.closest('[role="radiogroup"]')
-        ?.removeAttribute("inert");
+      genderInput()?.removeAttribute("inert");
+      birthDateInput()?.removeAttribute("inert");
     };
   }, [form, values]);
 }
@@ -150,6 +160,10 @@ export default function AbdmPatientRegistrationForm({
   > | null>(null);
   useLockedFields(form, locked);
   const [{ abdm_txn }] = useQueryParams<QParams>();
+  const matches = usePatientMatches(
+    result?.txnId,
+    !patientId && !result?.existingPatient,
+  );
 
   // Arrived from "Find by ABHA" on the search page: the login already happened,
   // read the server-side transaction back and prefill. The txnId is opaque and
@@ -346,6 +360,14 @@ export default function AbdmPatientRegistrationForm({
             {t("abdm_add_abha")}
           </Button>
         </div>
+      )}
+
+      {result && facilityId && !!matches.data?.length && (
+        <AbhaPatientMatches
+          txnId={result.txnId}
+          patients={matches.data}
+          onLinked={(id) => navigate(`/facility/${facilityId}/patient/${id}`)}
+        />
       )}
 
       <AbhaWizard

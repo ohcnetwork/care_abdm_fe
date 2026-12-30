@@ -52,7 +52,9 @@ export function useMaster(
           }),
     enabled,
     staleTime: 60 * 60 * 1000,
-    retry: false,
+    // The registry answers "endpoint suspended" now and then and recovers within seconds.
+    retry: 2,
+    retryDelay: 3000,
   });
 }
 

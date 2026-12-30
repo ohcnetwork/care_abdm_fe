@@ -3,6 +3,9 @@ import AbhaWizard, {
   formatAbhaNumber,
 } from "@/components/abdm/abha-wizard";
 import AbhaAlreadyLinked from "@/components/abdm/abha-already-linked";
+import AbhaPatientMatches, {
+  usePatientMatches,
+} from "@/components/abdm/abha-patient-matches";
 import ScanShareDialog from "@/components/abdm/scan-share-dialog";
 import PluginComponent from "@/components/common/plugin-component";
 import { Button } from "@/components/ui/button";
@@ -20,6 +23,8 @@ import { useState } from "react";
  * address / has their ABDM mobile. We log them into ABDM (OTP), then:
  *  - if a Care patient already carries that ABHA -> NHA's "already linked" message, the ABHA
  *    and CARE details side by side, and open them (no duplicate, no "register as new"),
+ *  - if patients without an ABHA match it on mobile, name, gender and birth year -> link one
+ *    (returning patient, CRT_ABHA_116),
  *  - otherwise -> registration form, prefilled from the ABHA profile via
  *    `?abdm_txn=<txnId>` (consumed by patient-registration-form.tsx).
  * The ABHA number is never typed into Care's own search box: it is verified by
@@ -36,6 +41,11 @@ export default function AbdmPatientSearchActions({
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [inboxOpen, setInboxOpen] = useState(false);
+  const [found, setFound] = useState<AbhaWizardResult>();
+  const matches = usePatientMatches(
+    found?.txnId,
+    open && !found?.existingPatient,
+  );
 
   // Both dialogs hand the desk to another page. Close them first, or the dialog stays over
   // the new page until the route change removes it.
@@ -81,14 +91,21 @@ export default function AbdmPatientSearchActions({
         onOpenChange={setOpen}
         initialMode="link"
         initialHint="abha-number"
-        onComplete={() => undefined}
+        onComplete={setFound}
         renderDone={(r) => {
           const existing = r.existingPatient;
+          const returning = matches.data ?? [];
           // One ABHA, one beneficiary: an ABHA already linked here opens that patient. No
           // "register as new" (TAGGING_UNIQUEPATIENTID_UNIQUEABHANUMBER, VRFY_ABHA_308).
           return {
             body: existing ? (
               <AbhaAlreadyLinked result={r} patient={existing} />
+            ) : returning.length > 0 ? (
+              <AbhaPatientMatches
+                txnId={r.txnId}
+                patients={returning}
+                onLinked={openPatient}
+              />
             ) : (
               <p className="text-muted-foreground text-center text-sm">
                 {t("abdm_no_patient_for_abha", {
@@ -101,8 +118,18 @@ export default function AbdmPatientSearchActions({
                 <UserRound /> {t("abdm_open_patient")}
               </Button>
             ) : (
-              <Button type="button" onClick={() => register(r)}>
-                <UserPlus /> {t("abdm_register_with_abha")}
+              <Button
+                type="button"
+                variant={returning.length > 0 ? "outline" : "default"}
+                disabled={matches.isLoading}
+                onClick={() => register(r)}
+              >
+                <UserPlus />{" "}
+                {t(
+                  returning.length > 0
+                    ? "abdm_none_of_these_register"
+                    : "abdm_register_with_abha",
+                )}
               </Button>
             ),
           };

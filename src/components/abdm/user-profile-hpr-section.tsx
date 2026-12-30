@@ -22,6 +22,16 @@ import {
 } from "@/components/abdm/nhpr-shared";
 import PluginComponent from "@/components/common/plugin-component";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -204,6 +214,7 @@ export default function AbdmUserProfileSection({
   const [loginOpen, setLoginOpen] = useState(false);
   const [error, setError] = useState<string>();
   const [linkOpen, setLinkOpen] = useState(false);
+  const [unlinking, setUnlinking] = useState(false);
 
   const state = useQuery<HprState>({
     queryKey: hprQueryKey,
@@ -511,10 +522,7 @@ export default function AbdmUserProfileSection({
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
                       variant="destructive"
-                      onClick={() =>
-                        window.confirm(t("abdm_hpr_unlink_confirm")) &&
-                        session.mutate("unlink")
-                      }
+                      onClick={() => setUnlinking(true)}
                     >
                       <Unlink /> {t("abdm_hpr_unlink")}
                     </DropdownMenuItem>
@@ -664,6 +672,12 @@ export default function AbdmUserProfileSection({
           pendingLogin={data?.pendingLogin ?? null}
         />
       </section>
+      <UnlinkDialog
+        open={unlinking}
+        onOpenChange={setUnlinking}
+        text={t("abdm_hpr_unlink_confirm")}
+        onConfirm={() => session.mutate("unlink")}
+      />
     </PluginComponent>
   );
 }
@@ -1072,6 +1086,7 @@ function MemberHprSection({
   });
   const [error, setError] = useState<string>();
   const [linkOpen, setLinkOpen] = useState(false);
+  const [unlinking, setUnlinking] = useState(false);
   const [creating, setCreating] = useState(false);
   const unlink = useMutation({
     mutationFn: () =>
@@ -1174,10 +1189,7 @@ function MemberHprSection({
                   variant="outline"
                   className="ml-auto"
                   disabled={unlink.isPending}
-                  onClick={() =>
-                    window.confirm(t("abdm_reg_member_unlink_confirm")) &&
-                    unlink.mutate()
-                  }
+                  onClick={() => setUnlinking(true)}
                 >
                   <Unlink className="size-4" /> {t("abdm_hpr_unlink")}
                 </Button>
@@ -1196,6 +1208,48 @@ function MemberHprSection({
           }}
         />
       )}
+      <UnlinkDialog
+        open={unlinking}
+        onOpenChange={setUnlinking}
+        text={t("abdm_reg_member_unlink_confirm")}
+        onConfirm={() => unlink.mutate()}
+      />
     </PluginComponent>
+  );
+}
+
+function UnlinkDialog({
+  open,
+  onOpenChange,
+  text,
+  onConfirm,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  text: string;
+  onConfirm: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{t("abdm_hpr_unlink")}</AlertDialogTitle>
+          <AlertDialogDescription>{text}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{t("abdm_cancel")}</AlertDialogCancel>
+          <AlertDialogAction
+            variant="destructive"
+            onClick={() => {
+              onOpenChange(false);
+              onConfirm();
+            }}
+          >
+            {t("abdm_hpr_unlink")}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }

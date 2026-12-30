@@ -30,7 +30,7 @@ care_abdm_be does more than the upstream backend.
 | M1 | Patient page ABHA panel: card; **refresh, QR, profile update, mobile change, Re-KYC, child ABHA, benefits, unlink** (⋯ menu) | `identity/abha_number/*`, `abha/child/`, `abha/benefit/` |
 | M1 | Patient registration: prefill from ABHA; the new patient's page offers the ABHA to link in one click | `abha_number/<id>/link_patient/` |
 | M1 | Patient search: Find by ABHA; **Scan & Share** (patient by today's token number, printable counter QR) | `abha/fetch_by_token/`, `abha/counter_qr/` |
-| M2 | Encounter ABDM tab: care context, link now, **notify, SMS**, **link token, consents held by other facilities and their data transfers** | `hip/*` |
+| M2 | Encounter ABDM tab: care context, link now, **notify, SMS** | `hip/*` |
 | M3 | Patient page records: consent requests, **refresh**, **re-fetch with narrower dates**, **transfer status**, **erasure**, FHIR viewer | `hiu/*` |
 | M4 | Facility ABDM setup, HFR link / onboarding, Add facility wizard, user profile HPR (login, register, HPID, documents) | `registry/*` |
 | Ops | Admin dashboard (`/admin/abdm`, superusers): bridge, gateway session, every facility's ABDM state | `admin/*` |

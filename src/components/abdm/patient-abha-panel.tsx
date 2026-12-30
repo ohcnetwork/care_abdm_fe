@@ -8,8 +8,9 @@ import {
   type AbhaMismatchDetail,
   abhaMismatchFrom,
 } from "@/components/abdm/abha-mismatch-shared";
-import AbdmPatientRecordsSection from "@/components/abdm/patient-records-section";
-import AbhaAccountActions from "@/components/abdm/abha-account-actions";
+import AbhaAccountActions, {
+  type AbhaAction,
+} from "@/components/abdm/abha-account-actions";
 import AbhaCardDialog from "@/components/abdm/abha-card";
 import {
   HeroFact,
@@ -151,12 +152,24 @@ export function AbhaPanel({
   const link = useLinkAbha(patientId);
   const [wizard, setWizard] = useState(false);
   const [card, setCard] = useState(false);
+  const [action, setAction] = useState<AbhaAction | null>(null);
+  /** The ABHA ABDM said does not exist, by id: a newly linked one starts clean. */
+  const [goneId, setGoneId] = useState<string | null>(null);
+  /** That ABHA was just unlinked: the wizard opens on the login for the current one. */
+  const [relink, setRelink] = useState(false);
+  const onWizardOpenChange = (open: boolean) => {
+    setWizard(open);
+    if (!open) setRelink(false);
+  };
 
   // The wizard only proves the ABHA; the link call is ours. Close the dialog when the link
   // succeeds — the panel below shows the result. A refusal keeps the dialog open and shows
   // the reason on the done step (`finishError`).
   const onComplete = (r: AbhaWizardResult) =>
-    link.mutate({ txn_id: r.txnId }, { onSuccess: () => setWizard(false) });
+    link.mutate(
+      { txn_id: r.txnId },
+      { onSuccess: () => onWizardOpenChange(false) },
+    );
 
   const s: PatientAbhaStatus | undefined = status.data;
   const linked = Boolean(s?.linked);
@@ -258,6 +271,13 @@ export function AbhaPanel({
                   status={s}
                   canWrite={canWrite}
                   onRelogin={() => setWizard(true)}
+                  open={action}
+                  setOpen={setAction}
+                  gone={goneId === s.id}
+                  onGoneUnlinked={() => {
+                    setRelink(true);
+                    setWizard(true);
+                  }}
                 />
               )}
             </div>
@@ -378,7 +398,23 @@ export function AbhaPanel({
 
       <AbhaWizard
         open={wizard}
-        onOpenChange={setWizard}
+        onOpenChange={onWizardOpenChange}
+        initialMode={relink ? "link" : undefined}
+        // A linked patient only ever verifies the ABHA they have; another one cannot be linked.
+        verifyAbha={
+          s?.linked && !relink
+            ? { abhaNumber: s.abha_number, abhaAddress: s.abha_address }
+            : undefined
+        }
+        onVerifyGone={
+          canWrite
+            ? () => {
+                setGoneId(s?.id ?? null);
+                setWizard(false);
+                setAction("unlink");
+              }
+            : undefined
+        }
         defaultMobile={phoneNumber?.replace(/\D/g, "").slice(-10) ?? ""}
         onComplete={onComplete}
         finishing={link.isPending}
@@ -432,8 +468,6 @@ export default function AbdmDemographyGeneralInfo({
         createdDate={patientData.created_date}
         canWrite={canWrite}
       />
-      {/* M2: what this facility shares of the patient's records. Records from others: the ABDM records page. */}
-      <AbdmPatientRecordsSection patientId={patientId} />
     </PluginComponent>
   );
 }

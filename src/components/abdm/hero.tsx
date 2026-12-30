@@ -7,10 +7,10 @@ import type { ReactNode } from "react";
  * an encounter, the HPR ID on the user profile, and the ABHA of a patient.
  *
  * To build one, put `heroCard` on the container and `<HeroLayers />` as its first child. A `Card`
- * trims the orbs itself; a plain container must add `overflow-hidden`.
+ * and a plain container both trim the orbs with `overflow-clip`, which cannot scroll sideways.
  */
 export const heroCard =
-  "text-primary-50 shadow-primary-950/25 relative isolate shadow-lg ring-white/10";
+  "text-primary-50 shadow-primary-950/25 relative isolate overflow-clip shadow-lg ring-white/10";
 
 /**
  * The 3 decorative layers of the hero. `isolate` on the container holds them, and `-z-10` keeps

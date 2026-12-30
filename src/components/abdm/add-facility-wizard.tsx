@@ -36,7 +36,6 @@ import careApi, {
   type FacilityBridgeActionResponse,
 } from "@/lib/careApi";
 import type { CreateFacilityResponse, HfrState } from "@/lib/api/registry";
-import { activeFacility } from "@/lib/facility";
 import { cleanQuery } from "@/lib/query-params";
 import { mutate, query } from "@/lib/request";
 import { cn } from "@/lib/utils";
@@ -456,13 +455,6 @@ export default function AddFacilityWizard() {
             <CardContent>
               {/* care_abdm_be searches HFR as a facility's desk (no HPR session needed), so the
                   search runs under the facility last opened; with none, it cannot run. */}
-              {!activeFacility() && (
-                <Alert variant="warning" className="mb-4">
-                  <AlertDescription>
-                    {t("abdm_add_search_needs_facility")}
-                  </AlertDescription>
-                </Alert>
-              )}
               <RegistryFinder
                   idPrefix="abdm-add"
                   busy={busy}

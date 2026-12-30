@@ -91,6 +91,26 @@ function invoiceLine(bundle: Bundle, value: unknown): string {
   return [name, price].filter(Boolean).join(" · ");
 }
 
+function observationValue(observation: Resource): string {
+  return (
+    quantity(observation.valueQuantity) ||
+    str(observation.valueString) ||
+    codeText(observation.valueCodeableConcept) ||
+    (observation.valueBoolean === undefined
+      ? ""
+      : String(observation.valueBoolean))
+  );
+}
+
+function observationComponents(observation: Resource): string {
+  return arr(observation.component)
+    .map(
+      (c) =>
+        `${codeText(obj(c).code)}: ${quantity(obj(c).valueQuantity) || str(obj(c).valueString)}`,
+    )
+    .join("; ");
+}
+
 function when(value: unknown): string {
   const text = str(value);
   if (!text) return "";
@@ -219,31 +239,15 @@ function ResourceSummary({
       );
       break;
     }
-    case "Observation": {
+    case "Observation":
       push(t("abdm_record_field_observation"), codeText(resource.code));
-      const value =
-        quantity(resource.valueQuantity) ||
-        str(resource.valueString) ||
-        codeText(resource.valueCodeableConcept) ||
-        (resource.valueBoolean === undefined
-          ? ""
-          : String(resource.valueBoolean));
-      push(t("abdm_record_field_value"), value);
-      push(
-        t("abdm_record_field_components"),
-        arr(resource.component)
-          .map(
-            (c) =>
-              `${codeText(obj(c).code)}: ${quantity(obj(c).valueQuantity) || str(obj(c).valueString)}`,
-          )
-          .join("; "),
-      );
+      push(t("abdm_record_field_value"), observationValue(resource));
+      push(t("abdm_record_field_components"), observationComponents(resource));
       push(
         t("abdm_record_field_date"),
         when(resource.effectiveDateTime) || period(resource.effectivePeriod),
       );
       break;
-    }
     case "Procedure":
       push(t("abdm_record_field_procedure"), codeText(resource.code));
       push(
@@ -253,6 +257,16 @@ function ResourceSummary({
       break;
     case "DiagnosticReport":
       push(t("abdm_record_field_report"), codeText(resource.code));
+      for (const reference of arr(resource.result)) {
+        const result = resolve(bundle, reference);
+        if (!result) continue;
+        push(
+          codeText(result.code) || t("abdm_record_field_observation"),
+          [observationValue(result), observationComponents(result)]
+            .filter(Boolean)
+            .join("; "),
+        );
+      }
       push(t("abdm_record_field_conclusion"), str(resource.conclusion));
       push(
         t("abdm_record_field_date"),
@@ -329,8 +343,8 @@ function ResourceSummary({
   return (
     <div className="grid gap-1 rounded-md border p-3">
       <span className="text-muted-foreground text-xs font-medium">{type}</span>
-      {rows.map((row) => (
-        <Row key={row.label} label={row.label} value={row.value} />
+      {rows.map((row, i) => (
+        <Row key={i} label={row.label} value={row.value} />
       ))}
       {attachments.map((a, i) => (
         <Attachment key={i} value={a} t={t} />

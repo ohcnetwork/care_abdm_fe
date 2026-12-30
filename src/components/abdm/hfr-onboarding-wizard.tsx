@@ -4,9 +4,18 @@ import {
   noticeFromError,
   noticeFromFailure,
 } from "@/components/abdm/failure-notice-shared";
+import {
+  basicProblems,
+  readHours,
+  writeHours,
+} from "@/components/abdm/hfr-rules";
 import HprGate from "@/components/abdm/hpr-gate";
 import MasterSelect from "@/components/abdm/master-select";
-import { selectClass, shortenCoordinate } from "@/components/abdm/nhpr-shared";
+import {
+  selectClass,
+  shortenCoordinate,
+  useMaster,
+} from "@/components/abdm/nhpr-shared";
 import PageHeadTitle from "@/components/common/page-head-title";
 import PluginComponent from "@/components/common/plugin-component";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -21,6 +30,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import NhprField from "@/components/abdm/nhpr-field";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useTranslation } from "@/hooks/use-translation";
@@ -58,6 +68,9 @@ const STEPS: AbdmHfrStep[] = [
 ];
 const DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
 const YES_NO = ["Y", "N"];
+/** The registry lists the days as `Mon`; older records hold `MON`. */
+const sameDay = (a: unknown, b: unknown) =>
+  String(a).toUpperCase() === String(b).toUpperCase();
 
 const Field = NhprField;
 
@@ -156,12 +169,15 @@ function Select({
   onChange,
   options,
   placeholder,
+  required,
 }: {
   id: string;
   value: string;
   onChange: (v: string) => void;
   options: { code: string; name: string }[];
   placeholder?: string;
+  /** Leaves out the empty choice. */
+  required?: boolean;
 }) {
   return (
     <select
@@ -170,7 +186,7 @@ function Select({
       value={value}
       onChange={(e) => onChange(e.target.value)}
     >
-      <option value="">{placeholder ?? "—"}</option>
+      {!required && <option value="">{placeholder ?? "—"}</option>}
       {options.map((o) => (
         <option key={o.code} value={o.code}>
           {o.name}
@@ -193,12 +209,14 @@ function Photo({
   id,
   labelKey,
   value,
+  error,
   onChange,
   t,
 }: {
   id: string;
   labelKey: string;
   value: { name: string; value: string };
+  error?: string;
   onChange: (v: { name: string; value: string }) => void;
   t: (k: string) => string;
 }) {
@@ -206,6 +224,7 @@ function Photo({
     <Field
       labelKey={labelKey}
       htmlFor={id}
+      error={error}
       hint={
         value.name
           ? `${value.name}${value.value ? "" : ` (${t("abdm_hfr_photo_saved")})`}`
@@ -252,7 +271,6 @@ const BED_SUM_FIELDS = [
 const OTHER_COUNT_FIELDS = [
   "countICUBedsWithVentilators",
   "countICUBedsWithoutVentilators",
-  "totalNumberOfVentilators",
   "countDentalChairs",
 ];
 
@@ -346,16 +364,17 @@ export default function HfrOnboardingWizard({
       setBasic((b) => (Object.keys(b).length ? b : s.onboarding!.basic));
       const uploads = s.onboarding.basic.facilityUploads as Json | undefined;
       if (uploads) {
-        setPhotos({
-          board: (uploads.facilityBoardPhoto as {
-            name: string;
-            value: string;
-          }) ?? { name: "", value: "" },
-          building: (uploads.facilityBuildingPhoto as {
-            name: string;
-            value: string;
-          }) ?? { name: "", value: "" },
+        // CARE keeps only the photo names, so a reopened form has no image to send.
+        const saved = (key: string) => ({
+          name: String((uploads[key] as Json | undefined)?.name ?? ""),
+          value: "",
         });
+        setPhotos((p) => ({
+          board: p.board.value ? p.board : saved("facilityBoardPhoto"),
+          building: p.building.value
+            ? p.building
+            : saved("facilityBuildingPhoto"),
+        }));
       }
     } else {
       setBasic((b) =>
@@ -484,18 +503,49 @@ export default function HfrOnboardingWizard({
   const submitted = onboarding?.status === "submitted";
 
   const timings = (basic.timingsOfFacility as Json[]) ?? [];
-  const setTiming = (day: string, hours: string) => {
-    const rest = timings.filter((x) => x.workingDays !== day);
+  const setTiming = (day: string, hours: string | null) => {
+    const rest = timings.filter((x) => !sameDay(x.workingDays, day));
     setBasicField(
       "timingsOfFacility",
-      hours ? [...rest, { workingDays: day, openingHours: hours }] : rest,
+      hours === null
+        ? rest
+        : [...rest, { workingDays: day, openingHours: hours }],
     );
   };
 
-  // The coordinates go out as typed: `nhpr/rules.basic_information_body` shortens them to the 1 to 6
-  // decimal places the registry takes (HIS-4019 / HIS-4020) and refuses a value out of range.
+  const facilityTypes = useMaster(
+    "facility-types",
+    { ownership: String(basic.ownershipCode ?? ""), som: somCodes[0] ?? "" },
+    Boolean(basic.ownershipCode && somCodes.length),
+  );
+  const medicines = useMaster("facility-master", { type: "MEDICINE" });
+  const dayList = useMaster("facility-master", { type: "DAYS-OF-OPERATION" });
+  const dayCodes = dayList.data?.results.map((row) => row.code) ?? [];
+  const days = dayCodes.length
+    ? [...dayCodes].sort(
+        (a, b) => DAYS.indexOf(a.toUpperCase()) - DAYS.indexOf(b.toUpperCase()),
+      )
+    : DAYS;
+  const [checked, setChecked] = useState(false);
+  const problems = basicProblems(
+    basic,
+    facilityTypes.data?.results.find((x) => x.code === basic.facilityTypeCode)
+      ?.name ?? "",
+  );
+  // The registry refuses an update without both images (HIS-1114), not just the first save.
+  if (!photos.board.value) problems["b-board"] = "abdm_hfr_rule_photo";
+  if (!photos.building.value) problems["b-building"] = "abdm_hfr_rule_photo";
+  const problem = (id: string) =>
+    checked && problems[id] ? t(problems[id]) : undefined;
+
   const basicPayload = (): Json => ({
     ...basic,
+    timingsOfFacility: timings.map((row) => ({
+      ...row,
+      workingDays:
+        dayCodes.find((code) => sameDay(code, row.workingDays)) ??
+        row.workingDays,
+    })),
     facilityUploads: {
       facilityBoardPhoto: photos.board,
       facilityBuildingPhoto: photos.building,
@@ -503,9 +553,6 @@ export default function HfrOnboardingWizard({
     facilityAddressDetails: address,
     facilityContactInformation: contact,
   });
-  // Both photo names are required on the first save (HIS-4050 "Please enter Facility Board Photo
-  // Name"). A later save keeps the stored names.
-  const photosMissing = !photos.board.name || !photos.building.name;
 
   // Detailed step, observed 2026-09-21: the total must equal the sum of these 6 bed counts (ICU
   // beds are not in the sum), and every system of medicine chosen in the basic step needs its
@@ -521,6 +568,9 @@ export default function HfrOnboardingWizard({
     (sum, k) => sum + (Number(infraNow[k]) || 0),
     0,
   );
+  const ventilatorSum =
+    (Number(infraNow.countICUBedsWithVentilators) || 0) +
+    (Number(infraNow.countHDUBedsWithVentilators) || 0);
   const somWithoutSpecialities = somCodes.filter((som) => {
     const row = ((detailed.specialities as Json[]) ?? []).find(
       (x) => x.systemOfMedicineCode === som,
@@ -787,14 +837,22 @@ export default function HfrOnboardingWizard({
               </CardHeader>
               <CardContent className="grid gap-4">
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <Field labelKey="abdm_facility_name" htmlFor="b-name">
+                  <Field
+                    labelKey="abdm_facility_name"
+                    htmlFor="b-name"
+                    error={problem("b-name")}
+                  >
                     <Text
                       id="b-name"
                       value={String(basic.facilityName ?? "")}
                       onChange={(v) => setBasicField("facilityName", v)}
                     />
                   </Field>
-                  <Field labelKey="abdm_hfr_ownership" htmlFor="b-own">
+                  <Field
+                    labelKey="abdm_hfr_ownership"
+                    htmlFor="b-own"
+                    error={problem("b-own")}
+                  >
                     <MasterSelect
                       id="b-own"
                       kind="facility-master"
@@ -804,46 +862,62 @@ export default function HfrOnboardingWizard({
                         setBasicField("ownershipCode", v);
                         setBasicField("ownershipSubTypeCode", "");
                         setBasicField("ownershipSubTypeCode2", "");
+                        // Facility type codes differ by ownership.
+                        setBasicField("facilityTypeCode", "");
+                        setBasicField("facilitySubType", "");
                       }}
                     />
                   </Field>
-                  <Field labelKey="abdm_hfr_ownership_subtype" htmlFor="b-own2">
-                    {/* No master lists these: the registry accepts C (government), P or NP (private, PPP). */}
-                    <MasterSelect
-                      id="b-own2"
-                      kind="owner-subtype-codes"
-                      params={{ ownership: String(basic.ownershipCode ?? "") }}
-                      enabled={Boolean(basic.ownershipCode)}
-                      value={String(basic.ownershipSubTypeCode ?? "")}
-                      onChange={(v) => {
-                        setBasicField("ownershipSubTypeCode", v);
-                        setBasicField("ownershipSubTypeCode2", "");
-                      }}
-                    />
-                  </Field>
-                  <Field
-                    labelKey="abdm_hfr_ownership_subtype2"
-                    htmlFor="b-own3"
-                  >
-                    <MasterSelect
-                      id="b-own3"
-                      kind="owner-subtypes"
-                      params={{
-                        ownership: String(basic.ownershipCode ?? ""),
-                        subtype: String(basic.ownershipSubTypeCode ?? ""),
-                      }}
-                      enabled={Boolean(
-                        basic.ownershipCode && basic.ownershipSubTypeCode,
-                      )}
-                      value={String(basic.ownershipSubTypeCode2 ?? "")}
-                      onChange={(v) =>
-                        setBasicField("ownershipSubTypeCode2", v)
-                      }
-                    />
-                  </Field>
+                  {basic.ownershipCode === "G" && (
+                    <Field
+                      labelKey="abdm_hfr_ownership_subtype"
+                      htmlFor="b-own2"
+                      error={problem("b-own2")}
+                    >
+                      {/* No master lists these: the registry accepts C for government. */}
+                      <MasterSelect
+                        id="b-own2"
+                        kind="owner-subtype-codes"
+                        params={{
+                          ownership: String(basic.ownershipCode ?? ""),
+                        }}
+                        enabled={Boolean(basic.ownershipCode)}
+                        value={String(basic.ownershipSubTypeCode ?? "")}
+                        onChange={(v) => {
+                          setBasicField("ownershipSubTypeCode", v);
+                          setBasicField("ownershipSubTypeCode2", "");
+                        }}
+                      />
+                    </Field>
+                  )}
+                  {basic.ownershipCode === "G" &&
+                    basic.ownershipSubTypeCode === "C" && (
+                      <Field
+                        labelKey="abdm_hfr_ownership_subtype2"
+                        htmlFor="b-own3"
+                        error={problem("b-own3")}
+                      >
+                        <MasterSelect
+                          id="b-own3"
+                          kind="owner-subtypes"
+                          params={{
+                            ownership: String(basic.ownershipCode ?? ""),
+                            subtype: String(basic.ownershipSubTypeCode ?? ""),
+                          }}
+                          enabled={Boolean(
+                            basic.ownershipCode && basic.ownershipSubTypeCode,
+                          )}
+                          value={String(basic.ownershipSubTypeCode2 ?? "")}
+                          onChange={(v) =>
+                            setBasicField("ownershipSubTypeCode2", v)
+                          }
+                        />
+                      </Field>
+                    )}
                   <Field
                     labelKey="abdm_hfr_system_of_medicine"
                     htmlFor="b-som"
+                    error={problem("b-som")}
                     hint={t("abdm_hfr_multi_hint")}
                   >
                     <MasterSelect
@@ -858,6 +932,7 @@ export default function HfrOnboardingWizard({
                   <Field
                     labelKey="abdm_hfr_type_of_service"
                     htmlFor="b-tos"
+                    error={problem("b-tos")}
                     hint={t("abdm_hfr_multi_hint")}
                   >
                     <MasterSelect
@@ -871,7 +946,11 @@ export default function HfrOnboardingWizard({
                       onChange={(v) => setBasicField("typeOfServiceCode", v)}
                     />
                   </Field>
-                  <Field labelKey="abdm_hfr_facility_type" htmlFor="b-type">
+                  <Field
+                    labelKey="abdm_hfr_facility_type"
+                    htmlFor="b-type"
+                    error={problem("b-type")}
+                  >
                     <MasterSelect
                       id="b-type"
                       kind="facility-types"
@@ -887,7 +966,11 @@ export default function HfrOnboardingWizard({
                       }}
                     />
                   </Field>
-                  <Field labelKey="abdm_hfr_facility_subtype" htmlFor="b-sub">
+                  <Field
+                    labelKey="abdm_hfr_facility_subtype"
+                    htmlFor="b-sub"
+                    error={problem("b-sub")}
+                  >
                     <MasterSelect
                       id="b-sub"
                       kind="facility-subtypes"
@@ -906,7 +989,11 @@ export default function HfrOnboardingWizard({
                       onChange={(v) => setBasicField("specialityTypeCode", v)}
                     />
                   </Field>
-                  <Field labelKey="abdm_hfr_operational_status" htmlFor="b-ops">
+                  <Field
+                    labelKey="abdm_hfr_operational_status"
+                    htmlFor="b-ops"
+                    error={problem("b-ops")}
+                  >
                     <MasterSelect
                       id="b-ops"
                       kind="facility-master"
@@ -923,9 +1010,14 @@ export default function HfrOnboardingWizard({
                   {t("abdm_hfr_address")}
                 </h3>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <Field labelKey="abdm_hfr_state" htmlFor="b-state">
+                  <Field
+                    labelKey="abdm_hfr_state"
+                    htmlFor="b-state"
+                    error={problem("b-state")}
+                  >
                     <MasterSelect
                       id="b-state"
+                      placeholder={t("abdm_hfr_select_state")}
                       kind="lgd-states"
                       value={String(address.stateLGDCode ?? "")}
                       onChange={(v) =>
@@ -938,9 +1030,14 @@ export default function HfrOnboardingWizard({
                       }
                     />
                   </Field>
-                  <Field labelKey="abdm_hfr_district" htmlFor="b-district">
+                  <Field
+                    labelKey="abdm_hfr_district"
+                    htmlFor="b-district"
+                    error={problem("b-district")}
+                  >
                     <MasterSelect
                       id="b-district"
+                      placeholder={t("abdm_hfr_pick_district")}
                       kind="lgd-districts"
                       params={{ state: String(address.stateLGDCode ?? "") }}
                       enabled={Boolean(address.stateLGDCode)}
@@ -954,9 +1051,14 @@ export default function HfrOnboardingWizard({
                       }
                     />
                   </Field>
-                  <Field labelKey="abdm_hfr_subdistrict" htmlFor="b-subd">
+                  <Field
+                    labelKey="abdm_hfr_subdistrict"
+                    htmlFor="b-subd"
+                    error={problem("b-subd")}
+                  >
                     <MasterSelect
                       id="b-subd"
+                      placeholder={t("abdm_hfr_pick_subdistrict")}
                       kind="lgd-subdistricts"
                       params={{
                         district: String(address.districtLGDCode ?? ""),
@@ -986,7 +1088,11 @@ export default function HfrOnboardingWizard({
                       onChange={(v) => setAddress("villageCityTownLGDCode", v)}
                     />
                   </Field>
-                  <Field labelKey="abdm_hfr_pincode" htmlFor="b-pin">
+                  <Field
+                    labelKey="abdm_hfr_pincode"
+                    htmlFor="b-pin"
+                    error={problem("b-pin")}
+                  >
                     <Text
                       id="b-pin"
                       inputMode="numeric"
@@ -994,43 +1100,50 @@ export default function HfrOnboardingWizard({
                       onChange={(v) => setAddress("pincode", v)}
                     />
                   </Field>
-                  <Field labelKey="abdm_hfr_address_line1" htmlFor="b-a1">
+                  <Field
+                    labelKey="abdm_hfr_address_line1"
+                    htmlFor="b-a1"
+                    error={problem("b-a1")}
+                  >
                     <Text
                       id="b-a1"
                       value={String(address.addressLine1 ?? "")}
                       onChange={(v) => setAddress("addressLine1", v)}
                     />
                   </Field>
-                  <Field labelKey="abdm_hfr_address_line2" htmlFor="b-a2">
+                  <Field
+                    labelKey="abdm_hfr_address_line2"
+                    htmlFor="b-a2"
+                    error={problem("b-a2")}
+                  >
                     <Text
                       id="b-a2"
                       value={String(address.addressLine2 ?? "")}
                       onChange={(v) => setAddress("addressLine2", v)}
                     />
                   </Field>
-                  <Field labelKey="abdm_hfr_latitude" htmlFor="b-lat">
+                  <Field
+                    labelKey="abdm_hfr_latitude"
+                    htmlFor="b-lat"
+                    error={problem("b-lat")}
+                  >
                     <Text
                       id="b-lat"
                       inputMode="decimal"
                       value={String(address.latitude ?? "")}
                       onChange={(v) => setAddress("latitude", v)}
-                      onBlur={(v) =>
-                        setAddress("latitude", shortenCoordinate(v, "latitude"))
-                      }
                     />
                   </Field>
-                  <Field labelKey="abdm_hfr_longitude" htmlFor="b-lon">
+                  <Field
+                    labelKey="abdm_hfr_longitude"
+                    htmlFor="b-lon"
+                    error={problem("b-lon")}
+                  >
                     <Text
                       id="b-lon"
                       inputMode="decimal"
                       value={String(address.longitude ?? "")}
                       onChange={(v) => setAddress("longitude", v)}
-                      onBlur={(v) =>
-                        setAddress(
-                          "longitude",
-                          shortenCoordinate(v, "longitude"),
-                        )
-                      }
                     />
                   </Field>
                   <GeoLocate
@@ -1108,6 +1221,7 @@ export default function HfrOnboardingWizard({
                     id="b-board"
                     labelKey="abdm_hfr_board_photo"
                     value={photos.board}
+                    error={problem("b-board")}
                     onChange={(v) => setPhotos((p) => ({ ...p, board: v }))}
                     t={t}
                   />
@@ -1115,6 +1229,7 @@ export default function HfrOnboardingWizard({
                     id="b-building"
                     labelKey="abdm_hfr_building_photo"
                     value={photos.building}
+                    error={problem("b-building")}
                     onChange={(v) => setPhotos((p) => ({ ...p, building: v }))}
                     t={t}
                   />
@@ -1123,21 +1238,81 @@ export default function HfrOnboardingWizard({
                 <h3 className="text-sm font-semibold">
                   {t("abdm_hfr_timings")}
                 </h3>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {DAYS.map((day) => (
-                    <div key={day} className="flex items-center gap-2">
-                      <span className="w-12 text-xs font-medium">{day}</span>
-                      <Input
-                        value={String(
-                          timings.find((x) => x.workingDays === day)
-                            ?.openingHours ?? "",
-                        )}
-                        placeholder={t("abdm_hfr_closed")}
-                        onChange={(e) => setTiming(day, e.target.value)}
-                      />
-                    </div>
-                  ))}
+                <div className="grid gap-2">
+                  {days.map((day) => {
+                    const row = timings.find((x) =>
+                      sameDay(x.workingDays, day),
+                    );
+                    const hours = readHours(row?.openingHours);
+                    return (
+                      <div
+                        key={day}
+                        className="flex flex-wrap items-center gap-3"
+                      >
+                        <label className="flex w-20 items-center gap-2 text-xs font-medium">
+                          <Checkbox
+                            checked={Boolean(row)}
+                            onCheckedChange={(on) =>
+                              setTiming(
+                                day,
+                                on ? writeHours("09:00", "17:00") : null,
+                              )
+                            }
+                          />
+                          {day}
+                        </label>
+                        <Input
+                          type="time"
+                          className="w-36"
+                          aria-label={`${day} ${t("abdm_hfr_from")}`}
+                          disabled={!row || hours.allDay}
+                          value={hours.from}
+                          onChange={(e) =>
+                            setTiming(day, writeHours(e.target.value, hours.to))
+                          }
+                        />
+                        <Input
+                          type="time"
+                          className="w-36"
+                          aria-label={`${day} ${t("abdm_hfr_to")}`}
+                          disabled={!row || hours.allDay}
+                          value={hours.to}
+                          onChange={(e) =>
+                            setTiming(
+                              day,
+                              writeHours(hours.from, e.target.value),
+                            )
+                          }
+                        />
+                        <label className="flex items-center gap-2 text-xs">
+                          <Checkbox
+                            disabled={!row}
+                            checked={hours.allDay}
+                            onCheckedChange={(on) =>
+                              setTiming(
+                                day,
+                                writeHours("09:00", "17:00", Boolean(on)),
+                              )
+                            }
+                          />
+                          {t("abdm_hfr_all_day")}
+                        </label>
+                      </div>
+                    );
+                  })}
+                  {problem("b-days") && (
+                    <span role="alert" className="text-destructive text-xs">
+                      {problem("b-days")}
+                    </span>
+                  )}
                 </div>
+                {checked && Object.keys(problems).length > 0 && (
+                  <Alert variant="destructive">
+                    <AlertDescription>
+                      {t("abdm_hfr_rule_alert")}
+                    </AlertDescription>
+                  </Alert>
+                )}
               </CardContent>
               <CardFooter className="flex gap-2 border-t">
                 <Button
@@ -1152,15 +1327,12 @@ export default function HfrOnboardingWizard({
                   type="button"
                   size="sm"
                   className="ml-auto"
-                  disabled={
-                    busy ||
-                    !basic.facilityName ||
-                    !address.stateLGDCode ||
-                    (photosMissing && !onboarding?.trackingId)
-                  }
-                  onClick={() =>
-                    run.mutate({ step: "basic", payload: basicPayload() })
-                  }
+                  disabled={busy}
+                  onClick={() => {
+                    setChecked(true);
+                    if (Object.keys(problems).length) return;
+                    run.mutate({ step: "basic", payload: basicPayload() });
+                  }}
                 >
                   {busy && <Loader2 className="size-4 animate-spin" />}{" "}
                   {onboarding?.trackingId
@@ -1322,9 +1494,13 @@ export default function HfrOnboardingWizard({
                       className="grid gap-2 rounded-md border p-3 sm:grid-cols-[8rem_1fr]"
                     >
                       <div className="grid gap-1">
-                        <span className="text-sm font-medium">{som}</span>
+                        <span className="text-sm font-medium">
+                          {medicines.data?.results.find((x) => x.code === som)
+                            ?.name ?? som}
+                        </span>
                         <Select
                           id={`d-avail-${som}`}
+                          required
                           value={String(row.isSpecializationAvalaible ?? "N")}
                           onChange={(v) =>
                             update({ isSpecializationAvalaible: v })
@@ -1340,7 +1516,10 @@ export default function HfrOnboardingWizard({
                         params={{ som }}
                         multiple
                         enabled={row.isSpecializationAvalaible === "Y"}
-                        value={(row.specialities as string[]) ?? []}
+                        // Saved without the system of medicine ("S1"); the list has "M-S1".
+                        value={((row.specialities as string[]) ?? []).map(
+                          (c) => (c.startsWith(`${som}-`) ? c : `${som}-${c}`),
+                        )}
                         onChange={(v) =>
                           update({ specialities: v.split(",").filter(Boolean) })
                         }
@@ -1403,6 +1582,17 @@ export default function HfrOnboardingWizard({
                           {t("abdm_hfr_beds_zero_hint")}
                         </p>
                       )}
+                    </div>
+                    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-md border p-3">
+                      <span className="text-sm font-medium">
+                        {t("abdm_hfr_totalNumberOfVentilators")}
+                      </span>
+                      <span className="text-2xl font-semibold tabular-nums">
+                        {ventilatorSum}
+                      </span>
+                      <span className="text-muted-foreground text-xs">
+                        {t("abdm_hfr_ventilators_total_derived")}
+                      </span>
                     </div>
                     <h4 className="text-xs font-semibold">
                       {t("abdm_hfr_beds_not_counted")}
@@ -1588,6 +1778,7 @@ export default function HfrOnboardingWizard({
                           (k) => [k, Number(infra[k]) || 0],
                         ),
                         ["totalNumberOfBeds", bedSum],
+                        ["totalNumberOfVentilators", ventilatorSum],
                       ]);
                     if (general.hasPharmacy && general.hasPharmacy !== "N")
                       payload.pharmacyDetails = pharmacy;

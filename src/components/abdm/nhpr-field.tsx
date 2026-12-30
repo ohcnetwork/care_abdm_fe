@@ -17,6 +17,7 @@ export default function NhprField({
   htmlFor,
   children,
   hint,
+  error,
   help,
   className,
 }: {
@@ -27,6 +28,7 @@ export default function NhprField({
   htmlFor?: string;
   children: ReactNode;
   hint?: string;
+  error?: string;
   help?: FieldHelpContent;
   className?: string;
 }) {
@@ -42,6 +44,11 @@ export default function NhprField({
       </div>
       {children}
       {hint && <span className="text-muted-foreground text-xs">{hint}</span>}
+      {error && (
+        <span role="alert" className="text-destructive text-xs">
+          {error}
+        </span>
+      )}
     </div>
   );
 }
