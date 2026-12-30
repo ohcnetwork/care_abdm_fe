@@ -86,8 +86,8 @@ export default function AadhaarField({
   const [shown, setShown] = useState(false);
   const [touched, setTouched] = useState(false);
   const digits = aadhaarDigits(value);
-  const invalid = touched && digits.length > 0 && !aadhaarValid(value);
-  // Anything but digits (and the spaces we add) is refused at once; a short number once the desk leaves the field.
+  const invalid = touched && !aadhaarValid(value);
+  // Anything but digits (and the spaces we add) is refused at once; a short or blank one once the desk leaves the field.
   const badChars = /[^\d\s]/.test(value) || digits.length > 12;
   const showError = badChars || invalid;
   const masked = !focused && !shown && digits.length === 12 && !badChars;

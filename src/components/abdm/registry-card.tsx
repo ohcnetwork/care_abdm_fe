@@ -18,7 +18,18 @@ import {
   heroSolid,
   heroTile,
 } from "@/components/abdm/hero";
+import { HFR_ID_RE } from "@/components/abdm/hfr-rules";
 import { errorMessage, statusTone } from "@/components/abdm/nhpr-shared";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -190,6 +201,7 @@ export function RegistryFinder({
 }) {
   const { t } = useTranslation();
   const [lookupId, setLookupId] = useState("");
+  const lookupValid = HFR_ID_RE.test(lookupId.trim());
   const [name, setName] = useState("");
   const [state, setState] = useState("");
   const [ownership, setOwnership] = useState("");
@@ -237,7 +249,7 @@ export function RegistryFinder({
             value={lookupId}
             onChange={(e) => setLookupId(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && lookupId.trim().length === 12) {
+              if (e.key === "Enter" && lookupValid) {
                 e.preventDefault();
                 lookupRun.mutate(lookupId);
               }
@@ -249,7 +261,7 @@ export function RegistryFinder({
             variant="outline"
             size="sm"
             className="h-12 shrink-0 md:h-10"
-            disabled={pending || lookupId.trim().length !== 12}
+            disabled={pending || !lookupValid}
             onClick={() => lookupRun.mutate(lookupId)}
           >
             {lookupRun.isPending ? (
@@ -260,9 +272,15 @@ export function RegistryFinder({
             {t("abdm_hfr_lookup")}
           </Button>
         </div>
-        <p className="text-muted-foreground text-xs">
-          {t("abdm_hfr_lookup_help")}
-        </p>
+        {lookupId.trim() && !lookupValid ? (
+          <p className="text-destructive text-xs" role="alert">
+            {t("abdm_hfr_lookup_invalid")}
+          </p>
+        ) : (
+          <p className="text-muted-foreground text-xs">
+            {t("abdm_hfr_lookup_help")}
+          </p>
+        )}
       </div>
 
       {lookedUp && (
@@ -315,7 +333,7 @@ export function RegistryFinder({
               kind="lgd-states"
               value={state}
               onChange={setState}
-              placeholder={t("abdm_hfr_pick_state")}
+              placeholder={t("abdm_hfr_select_state")}
             />
           </div>
           <div className="grid gap-1">
@@ -564,7 +582,9 @@ function RadiusSearch({
             </Button>
           </div>
         </div>
-        {geoError && <span className="text-destructive text-xs">{geoError}</span>}
+        {geoError && (
+          <span className="text-destructive text-xs">{geoError}</span>
+        )}
       </div>
     </details>
   );
@@ -628,6 +648,7 @@ export default function RegistryCard({
   const { t } = useTranslation();
   const [error, setError] = useState<FailureNoticeProps>();
   const [changing, setChanging] = useState(false);
+  const [deactivating, setDeactivating] = useState(false);
   const [otpTxn, setOtpTxn] = useState("");
   const [otp, setOtp] = useState("");
   const [otpMessage, setOtpMessage] = useState("");
@@ -703,7 +724,11 @@ export default function RegistryCard({
       setError(
         noticeFromError(
           e,
-          t(action === "sync" ? "abdm_reg_sync_failed" : "abdm_reg_deactivate_failed"),
+          t(
+            action === "sync"
+              ? "abdm_reg_sync_failed"
+              : "abdm_reg_deactivate_failed",
+          ),
         ),
       ),
   });
@@ -846,7 +871,6 @@ export default function RegistryCard({
                   value={config.hip_name}
                   autoComplete="off"
                   spellCheck={false}
-                  maxLength={15}
                   onChange={(e) => onChange({ hip_name: e.target.value })}
                 />
                 <p className="text-muted-foreground min-h-4 text-xs">
@@ -886,7 +910,10 @@ export default function RegistryCard({
                       ["is_hiu", isHiu, "abdm_reg_role_hiu"],
                     ] as const
                   ).map(([key, on, label]) => (
-                    <label key={key} className="flex items-center gap-2 text-sm">
+                    <label
+                      key={key}
+                      className="flex items-center gap-2 text-sm"
+                    >
                       <Checkbox
                         checked={on}
                         disabled={
@@ -1041,15 +1068,33 @@ export default function RegistryCard({
                   size="sm"
                   className={heroGhost}
                   disabled={pending}
-                  onClick={() => {
-                    if (window.confirm(t("abdm_reg_deactivate_confirm")))
-                      lifecycle.mutate("deactivate");
-                  }}
+                  onClick={() => setDeactivating(true)}
                 >
                   <Power className="size-4" />
                   {t("abdm_reg_deactivate")}
                 </Button>
               )}
+              <AlertDialog open={deactivating} onOpenChange={setDeactivating}>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>
+                      {t("abdm_reg_deactivate")}
+                    </AlertDialogTitle>
+                    <AlertDialogDescription>
+                      {t("abdm_reg_deactivate_confirm")}
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>{t("abdm_cancel")}</AlertDialogCancel>
+                    <AlertDialogAction
+                      variant="destructive"
+                      onClick={() => lifecycle.mutate("deactivate")}
+                    >
+                      {t("abdm_reg_deactivate")}
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
             </div>
           </>
         ) : (

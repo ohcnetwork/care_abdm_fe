@@ -60,7 +60,7 @@ import { toast } from "sonner";
  * child ABHA and benefits (NHA-approved programmes only), and unlink. Each needs the ABHA's
  * user session on the server; when it has lapsed the server says so and the desk logs in again.
  */
-type Action =
+export type AbhaAction =
   "qr" | "profile" | "mobile" | "kyc" | "children" | "benefits" | "unlink";
 
 export default function AbhaAccountActions({
@@ -68,16 +68,26 @@ export default function AbhaAccountActions({
   status,
   canWrite,
   onRelogin,
+  open,
+  setOpen,
+  gone,
+  onGoneUnlinked,
 }: {
   patientId: string;
   status: PatientAbhaStatus;
   canWrite: boolean;
+  /** The open dialog; held by the panel, which opens "unlink" when ABDM has no such ABHA. */
+  open: AbhaAction | null;
+  setOpen: (action: AbhaAction | null) => void;
+  /** ABDM answered that this ABHA does not exist: it can only be unlinked, without an OTP. */
+  gone: boolean;
+  /** That ABHA is unlinked: the panel opens the login for the patient's current one. */
+  onGoneUnlinked: () => void;
   /** Opens the login journey for this ABHA (its session lapsed). */
   onRelogin: () => void;
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const [open, setOpen] = useState<Action | null>(null);
   const abhaId = status.id!;
   const pathParams = { abhaId };
 
@@ -199,10 +209,17 @@ export default function AbhaAccountActions({
       )}
       {open === "unlink" && (
         <UnlinkDialog
+          // A new dialog when ABDM's answer arrives, so the earlier refusal is not left on it.
+          key={String(gone)}
           abhaId={abhaId}
           status={status}
+          gone={gone}
           onClose={close}
-          onDone={refreshAll}
+          onDone={() => {
+            refreshAll();
+            if (gone) onGoneUnlinked();
+          }}
+          onRelogin={onRelogin}
         />
       )}
     </>
@@ -797,13 +814,17 @@ function BenefitsDialog({
 function UnlinkDialog({
   abhaId,
   status,
+  gone,
   onClose,
   onDone,
+  onRelogin,
 }: {
   abhaId: string;
   status: PatientAbhaStatus;
+  gone: boolean;
   onClose: () => void;
   onDone: () => void;
+  onRelogin: () => void;
 }) {
   const { t } = useTranslation();
   const unlink = useMutation({
@@ -823,12 +844,12 @@ function UnlinkDialog({
         <DialogHeader>
           <DialogTitle>{t("abdm_unlink_abha")}</DialogTitle>
           <DialogDescription>
-            {t("abdm_unlink_abha_help", {
+            {t(gone ? "abdm_unlink_gone_help" : "abdm_unlink_abha_help", {
               abha: formatAbhaNumber(status.abha_number ?? undefined),
             })}
           </DialogDescription>
         </DialogHeader>
-        <ErrorLine error={unlink.error} />
+        <ErrorLine error={unlink.error} onRelogin={onRelogin} />
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onClose}>
             {t("abdm_cancel")}

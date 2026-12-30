@@ -364,6 +364,8 @@ export type AbdmProvider = { id: string; name: string; isHip: boolean };
 
 export type AbdmMasterRow = {
   code: string;
+  /** A place's government (LGD) code, where the list has 1 beside its own id. */
+  lgd?: string;
   name: string;
   children?: AbdmMasterRow[];
 };
@@ -548,8 +550,9 @@ export type AbdmHpidTransaction = {
   mobileMasked: string;
   mobileVerified: boolean;
   otpSentAt: string | null;
+  resendCount: number;
+  resendAvailableAt: string | null;
   suggestions: string[];
-  existing: Record<string, unknown>;
   hprId: string;
   hprIdNumber: string;
   failure: AbdmFailureBlock;
@@ -598,9 +601,6 @@ export type AbdmHpidFinishBody = {
   username: string;
   email: string;
   password: string;
-  first_name?: string;
-  middle_name?: string;
-  last_name?: string;
   category_code: number | string;
   sub_category_code: number | string;
   state_code: string;

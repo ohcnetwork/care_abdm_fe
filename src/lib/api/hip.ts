@@ -63,46 +63,6 @@ export type BeLinkToken = {
   last_error: string;
 };
 
-/** `HipConsentSpec`: a consent another facility (HIU) holds for this facility's records. */
-export type BeHipConsent = {
-  id: string;
-  consent_id: string;
-  status: string;
-  hip_id: string;
-  hiu_id: string;
-  hiu_name: string;
-  abha_address: string;
-  patient: string | null;
-  purpose: { code?: string; text?: string };
-  hi_types: string[];
-  care_contexts: { patientReference?: string; careContextReference?: string }[];
-  date_from: string | null;
-  date_to: string | null;
-  data_erase_at: string | null;
-  created_date: string | null;
-};
-
-/** `HipDataRequestSpec`: one health-information request under a consent, and its transfer. */
-export type BeHipDataRequest = {
-  id: string;
-  transaction_id: string;
-  consent_id: string;
-  status: string;
-  date_from: string | null;
-  date_to: string | null;
-  entries: {
-    careContextReference?: string;
-    hiType?: string;
-    hiStatus?: string;
-    description?: string;
-  }[];
-  pages: number;
-  error_code: string;
-  last_error: string;
-  transferred_at: string | null;
-  created_date: string | null;
-};
-
 /** `AbdmFacilitySpec` (registry), the part M2/M3 read. */
 export type BeFacilityRegistration = {
   id: string;
@@ -176,7 +136,7 @@ async function linkTokens(patientId?: string | null): Promise<BeLinkToken[]> {
 
 // ---- mapping into the screens' shapes ----------------------------------------------------------
 
-export const isFuture = (at?: string | null) =>
+const isFuture = (at?: string | null) =>
   !!at && new Date(at).getTime() > Date.now();
 
 const STATUS: Record<BeCareContextStatus, AbdmCareContextStatus> = {
@@ -346,14 +306,6 @@ export const hipRoutes = apiRoutes({
         map: () => ({ encounter: call.pathParams.encounterId }),
       })(call),
   },
-  /** Link every unlinked context of the patient at this facility. */
-  patientCareContextsLink: {
-    path: `${HIP}/care_contexts/link/`,
-    method: HttpMethod.POST,
-    TRequest: {} as { patient: string },
-    TResponse: {} as Results<BeCareContext>,
-    prepare: to(`${HIP}/care_contexts/link/`),
-  },
   /** Context notify: tell ABDM the linked context's current HI types. */
   careContextNotify: {
     path: `${HIP}/care_contexts/notify/`,
@@ -376,33 +328,5 @@ export const hipRoutes = apiRoutes({
     method: HttpMethod.GET,
     TResponse: {} as Results<BeCareContext>,
     prepare: to(`${HIP}/care_contexts/`),
-  },
-  /** `queryParams: { patient }` */
-  linkTokens: {
-    path: `${HIP}/link_token/`,
-    method: HttpMethod.GET,
-    TResponse: {} as Results<BeLinkToken>,
-    prepare: to(`${HIP}/link_token/`),
-  },
-  generateLinkToken: {
-    path: `${HIP}/link_token/generate/`,
-    method: HttpMethod.POST,
-    TRequest: {} as { patient: string },
-    TResponse: {} as BeLinkToken,
-    prepare: to(`${HIP}/link_token/generate/`),
-  },
-  /** Consents ABDM notified this HIP of; `queryParams: { patient }` to narrow. */
-  hipConsents: {
-    path: `${HIP}/consents/`,
-    method: HttpMethod.GET,
-    TResponse: {} as Results<BeHipConsent>,
-    prepare: to(`${HIP}/consents/`),
-  },
-  /** Health-information requests and their transfer; `queryParams: { consent }` (artefact id). */
-  hipDataRequests: {
-    path: `${HIP}/data_requests/`,
-    method: HttpMethod.GET,
-    TResponse: {} as Results<BeHipDataRequest>,
-    prepare: to(`${HIP}/data_requests/`),
   },
 });

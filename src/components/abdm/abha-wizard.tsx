@@ -140,6 +140,13 @@ type Props = {
   initialMode?: Exclude<Mode, "choose">;
   /** Which identifier the link journey opens on (default mobile). */
   initialHint?: LoginHint;
+  /**
+   * Verify this ABHA again instead of choosing one: the wizard opens on the login with it filled
+   * in and locked, offers no other journey, and refuses any other ABHA.
+   */
+  verifyAbha?: { abhaNumber?: string | null; abhaAddress?: string | null };
+  /** ABDM has no such ABHA (`verifyAbha` by number only): the caller moves on to unlinking it. */
+  onVerifyGone?: () => void;
   /** Prefill for the mobile fields (10 digits, no +91). */
   defaultMobile?: string;
   /** The patient's name as the calling screen holds it, for the consent screen. */
@@ -284,8 +291,10 @@ export function AbhaProfileSummary({
 export default function AbhaWizard({
   open,
   onOpenChange,
-  initialMode,
-  initialHint = "mobile",
+  initialMode: initialModeProp,
+  initialHint: initialHintProp = "mobile",
+  verifyAbha,
+  onVerifyGone,
   defaultMobile = "",
   beneficiaryName,
   onComplete,
@@ -295,6 +304,16 @@ export default function AbhaWizard({
   renderDone,
 }: Props) {
   const { t } = useTranslation();
+  // The ABHA number wins over the address: an address login cannot change the account's mobile.
+  const verifyNumber = verifyAbha?.abhaNumber?.replace(/\D/g, "") ?? "";
+  const verifyId = verifyNumber || (verifyAbha?.abhaAddress ?? "");
+  const verifying = Boolean(verifyId);
+  const initialMode = verifying ? "link" : initialModeProp;
+  const initialHint: LoginHint = !verifying
+    ? initialHintProp
+    : verifyNumber
+      ? "abha-number"
+      : "abha-address";
   const [mode, setMode] = useState<Mode>(initialMode ?? "choose");
   const [error, setError] = useState<string>();
   const [info, setInfo] = useState<string>();
@@ -349,7 +368,7 @@ export default function AbhaWizard({
     setCreateStep("aadhaar");
     setLinkStep("identify");
     setHint(initialHint);
-    setLoginId(initialHint === "mobile" ? defaultMobile : "");
+    setLoginId(verifyId || (initialHint === "mobile" ? defaultMobile : ""));
     setLoginTouched(false);
     setOtpSystem(defaultOtpSystem(initialHint));
     setAadhaar("");
@@ -375,7 +394,7 @@ export default function AbhaWizard({
     setCardOpen(false);
     setNoAbha(false);
     setFromLink(false);
-  }, [open, initialMode, initialHint, defaultMobile]);
+  }, [open, initialMode, initialHint, defaultMobile, verifyId]);
 
   const clearError = () => {
     setError(undefined);
@@ -384,6 +403,9 @@ export default function AbhaWizard({
 
   const fail = (fallback: string) => (err: unknown) =>
     setError(relayMessage(err, fallback));
+
+  /** The linked ABHA is not on ABDM any more; the server then allows unlinking it without an OTP. */
+  const verifyGone = Boolean(verifyNumber) && noAbha;
 
   /** A login failure can also mean "this person has no ABHA yet". */
   const failLogin = (fallback: string) => (err: unknown) => {
@@ -605,6 +627,18 @@ export default function AbhaWizard({
 
   // ---- Link: verify an existing ABHA --------------------------------------
   const finishLogin = (res: LoginCompleted, fallbackName?: string) => {
+    if (verifying) {
+      const same = verifyNumber
+        ? res.ABHANumber?.replace(/\D/g, "") === verifyNumber
+        : res.preferredAbhaAddress?.toLowerCase() === verifyId.toLowerCase();
+      if (!same) {
+        setResend(NO_RESEND);
+        setOtp("");
+        setLinkStep("identify");
+        setError(t("abdm_verify_other_abha"));
+        return;
+      }
+    }
     const r: AbhaWizardResult = {
       txnId: res.txnId,
       abhaNumber: res.ABHANumber,
@@ -635,7 +669,10 @@ export default function AbhaWizard({
       otpSent(res);
       setLinkStep("otp");
     },
-    onError: failLogin(generic),
+    onError: (err) => {
+      failLogin(generic)(err);
+      if (verifyNumber && relayCode(err) === "ABDM-1114") onVerifyGone?.();
+    },
   });
 
   const resendLogin = useMutation<
@@ -808,15 +845,21 @@ export default function AbhaWizard({
   const title =
     mode === "create"
       ? t("abdm_create_abha")
-      : mode === "link"
-        ? t("abdm_link_abha")
-        : t("abdm_abha");
+      : verifying
+        ? t("abdm_verify_abha_again")
+        : mode === "link"
+          ? t("abdm_link_abha")
+          : t("abdm_abha");
   const description =
     mode === "choose"
       ? t("abdm_choose_hint")
       : mode === "create"
         ? t(`abdm_step_${createStep}`)
-        : t(`abdm_link_step_${linkStep}`);
+        : verifying && linkStep === "identify"
+          ? t("abdm_verify_abha_again_help")
+          : verifying && linkStep === "done"
+            ? t("abdm_verify_abha_again_done")
+            : t(`abdm_link_step_${linkStep}`);
 
   const canGoBack =
     !done &&
@@ -932,8 +975,11 @@ export default function AbhaWizard({
         {error && (
           <Alert variant="destructive">
             <AlertTitle>{t("abdm_error")}</AlertTitle>
-            <AlertDescription>{error}</AlertDescription>
-            {mode === "link" && noAbha && !busy && (
+            <AlertDescription>
+              {error}
+              {verifyGone && <p>{t("abdm_verify_abha_gone")}</p>}
+            </AlertDescription>
+            {mode === "link" && noAbha && !verifying && !busy && (
               <AlertAction>
                 <Button
                   type="button"
@@ -1179,40 +1225,42 @@ export default function AbhaWizard({
         {/* ---------------- link ---------------- */}
         {mode === "link" && linkStep === "identify" && (
           <div className="grid gap-4">
-            <div
-              role="tablist"
-              aria-label={t("abdm_link_identify_with")}
-              className="bg-muted grid grid-cols-4 gap-1 rounded-lg p-1"
-            >
-              {LOGIN_HINTS.map((h) => {
-                const Icon =
-                  h === "mobile"
-                    ? Smartphone
-                    : h === "abha-number"
-                      ? CreditCard
-                      : h === "abha-address"
-                        ? AtSign
-                        : Fingerprint;
-                return (
-                  <button
-                    key={h}
-                    type="button"
-                    role="tab"
-                    aria-selected={hint === h}
-                    onClick={() => changeHint(h)}
-                    className={cn(
-                      "flex flex-col items-center gap-1 rounded-md px-1 py-1.5 text-xs transition-colors",
-                      hint === h
-                        ? "bg-background text-foreground shadow-sm"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    <Icon className="size-4" />
-                    <span className="truncate">{t(`abdm_hint_${h}`)}</span>
-                  </button>
-                );
-              })}
-            </div>
+            {!verifying && (
+              <div
+                role="tablist"
+                aria-label={t("abdm_link_identify_with")}
+                className="bg-muted grid grid-cols-4 gap-1 rounded-lg p-1"
+              >
+                {LOGIN_HINTS.map((h) => {
+                  const Icon =
+                    h === "mobile"
+                      ? Smartphone
+                      : h === "abha-number"
+                        ? CreditCard
+                        : h === "abha-address"
+                          ? AtSign
+                          : Fingerprint;
+                  return (
+                    <button
+                      key={h}
+                      type="button"
+                      role="tab"
+                      aria-selected={hint === h}
+                      onClick={() => changeHint(h)}
+                      className={cn(
+                        "flex flex-col items-center gap-1 rounded-md px-1 py-1.5 text-xs transition-colors",
+                        hint === h
+                          ? "bg-background text-foreground shadow-sm"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      <Icon className="size-4" />
+                      <span className="truncate">{t(`abdm_hint_${h}`)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             {hint === "aadhaar" ? (
               <AadhaarField
@@ -1239,7 +1287,8 @@ export default function AbhaWizard({
                     key={hint}
                     inputMode={hint === "abha-address" ? "email" : "numeric"}
                     autoComplete="off"
-                    autoFocus
+                    autoFocus={!verifying}
+                    readOnly={verifying}
                     maxLength={
                       hint === "mobile" ? 13 : hint === "abha-number" ? 17 : 64
                     }
@@ -1269,7 +1318,7 @@ export default function AbhaWizard({
                   </p>
                 ) : (
                   <p className="text-muted-foreground text-xs">
-                    {t(`abdm_hint_${hint}_help`)}
+                    {!verifying && t(`abdm_hint_${hint}_help`)}
                   </p>
                 )}
               </div>

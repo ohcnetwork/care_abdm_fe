@@ -40,7 +40,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useTranslation } from "@/hooks/use-translation";
-import HipSharingCard from "@/components/abdm/hip-sharing-card";
 import careApi, {
   type AbdmShareItem,
   type AbdmShareItemStatus,
@@ -407,9 +406,6 @@ export default function AbdmEncounterTab({
             </div>
           </CardFooter>
         </Card>
-
-        {/* M2: who else holds this patient's records from here (consents, transfers, link token). */}
-        <HipSharingCard patientId={patient.id} />
 
         {/* ADR-014: M3 as HIU. Consent requests are per patient; the entry point is the visit. */}
         <FetchRecordsCard

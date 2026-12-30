@@ -114,6 +114,12 @@ export type BeRegistrySession = {
   year_of_birth?: string;
   suggestions?: string[];
   message?: string;
+  birthdate?: string;
+  address?: string;
+  state?: string;
+  district?: string;
+  resend_count?: number;
+  resend_available_at?: string;
   existing_account?: boolean;
   mobile_matched?: boolean;
 };
@@ -157,6 +163,8 @@ export type HprProfile = Omit<UpstreamProfile, "source"> & {
 };
 export type HprState = Omit<AbdmHprState, "profile"> & {
   profile: HprProfile | null;
+  /** Set by the answer that found an HPR ID on the Aadhaar number instead of creating one. */
+  foundExisting?: boolean;
 };
 
 export type HfrRadiusQuery = {
@@ -457,7 +465,11 @@ function toTransaction(held: HpidHeld | null): AbdmHpidTransaction | null {
   const details: Record<string, string> = {};
   if (s.name) details.name = s.name;
   if (s.gender) details.gender = s.gender;
-  if (s.year_of_birth) details.yearOfBirth = s.year_of_birth;
+  if (s.birthdate || s.year_of_birth)
+    details.birthdate = s.birthdate || s.year_of_birth || "";
+  if (s.address) details.address = s.address;
+  if (s.district) details.district = s.district;
+  if (s.state) details.state = s.state;
   if (s.mobile_masked) details.mobile = s.mobile_masked;
   return {
     id: s.id,
@@ -470,8 +482,9 @@ function toTransaction(held: HpidHeld | null): AbdmHpidTransaction | null {
     mobileMasked: s.mobile_masked ?? "",
     mobileVerified: s.step === "mobile_verified",
     otpSentAt: held.otpSentAt,
+    resendCount: s.resend_count ?? 0,
+    resendAvailableAt: s.resend_available_at ?? null,
     suggestions: s.suggestions ?? [],
-    existing: {},
     hprId: s.hpr_id,
     hprIdNumber: "",
     failure: null as unknown as AbdmFailureBlock,
@@ -594,7 +607,7 @@ function prepareMemberHpid(call: PreparedCall, userId: string): PreparedCall {
   const session = load<HpidHeld>(memberHpidKey(userId))?.session.id;
   switch (call.pathParams.action) {
     case "start":
-      return to(`${HPID}/generate_link/`, { map: () => ({ user: userId }) })(call);
+      return to(`${HPID}/generate_link/`, { map: (b) => ({ user: userId, consent: b.consent }) })(call);
     case "poll":
       return to(`${HPID}/status/`, { method: HttpMethod.GET, map: () => ({ session }) })(call);
     case "mobile":
@@ -679,6 +692,7 @@ const MASTERS: Record<string, MasterTarget> = {
     facility: false,
   },
   "hpr-states": hpr("hpr-states"),
+  "hpr-specialities": hpr("hpr-specialities", pick({ systemOfMedicineCode: "som" })),
   "hpr-districts": hpr("hpr-districts-by-state", pick({ id: "state" })),
   "hpr-subdistricts": hpr("hpr-subdistricts-by-district", pick({ id: "district" })),
   countries: hpr("hpr-countries"),
@@ -753,6 +767,7 @@ export function masterRows(payload: unknown): AbdmMasterRow[] {
       code: String(it[codeKey]).trim(),
       name: String(it[nameKey]).trim(),
     };
+    if (present(it)("isoCode")) row.lgd = String(it.isoCode).trim();
     const kids = it.subCategories ?? it.districts ?? it.subDistricts;
     if (Array.isArray(kids)) row.children = masterRows(kids);
     out.push(row);
@@ -1263,7 +1278,7 @@ export const registryRoutes = apiRoutes({
     TResponse: {} as AbdmHfrSearchResult,
     prepare: (call) => {
       const q = call.query as Record<string, string>;
-      return to(`${REGISTRY}/hfr/search/`, {
+      return (activeFacility() ? to : own)(`${REGISTRY}/hfr/search/`, {
         map: () =>
           q.facility_id
             ? { hfr_id: q.facility_id }
@@ -1398,13 +1413,17 @@ export const registryRoutes = apiRoutes({
   hpidCreate: {
     path: "/registry/hpid/aadhaar/{action}",
     method: HttpMethod.POST,
-    TRequest: {} as Partial<AbdmHpidFinishBody> & { mobile?: string; otp?: string },
+    TRequest: {} as Partial<AbdmHpidFinishBody> & {
+      mobile?: string;
+      otp?: string;
+      consent?: { version: string; language: string; accepted: boolean };
+    },
     TResponse: {} as HprState,
     prepare: (call) => {
       const session = load<HpidHeld>(HPID_KEY)?.session.id;
       switch (call.pathParams.action) {
         case "start":
-          return own(`${HPID}/generate_link/`, { map: () => ({}) })(call);
+          return own(`${HPID}/generate_link/`, { map: (b) => ({ consent: b.consent }) })(call);
         case "poll":
           return own(`${HPID}/status/`, {
             method: HttpMethod.GET,
@@ -1445,7 +1464,10 @@ export const registryRoutes = apiRoutes({
               : (prev?.otpSentAt ?? null);
         const held: HpidHeld = { session: r, otpSentAt };
         save(HPID_KEY, held);
-        return hprState();
+        return hprState().then((s) => ({
+          ...s,
+          foundExisting: r.existing_account,
+        }));
       }
       if (call.path.endsWith("/create_hpr_id/")) {
         save(HPID_KEY, null);
@@ -1470,7 +1492,11 @@ export const registryRoutes = apiRoutes({
   hpidCreateForMember: {
     path: "/registry/hpid/aadhaar/{action}/member/{userId}",
     method: HttpMethod.POST,
-    TRequest: {} as Partial<AbdmHpidFinishBody> & { mobile?: string; otp?: string },
+    TRequest: {} as Partial<AbdmHpidFinishBody> & {
+      mobile?: string;
+      otp?: string;
+      consent?: { version: string; language: string; accepted: boolean };
+    },
     TResponse: {} as HprState,
     prepare: (call) => {
       const userId = String(call.pathParams.userId);
@@ -1500,7 +1526,9 @@ export const registryRoutes = apiRoutes({
             PROFESSIONAL,
             { user: userId },
             facilityId,
-          ).then((x) => memberHpidState(userId, x.results?.[0] ?? null));
+          )
+            .then((x) => memberHpidState(userId, x.results?.[0] ?? null))
+            .then((s) => ({ ...s, foundExisting: r.existing_account }));
         }
         return memberHpidState(userId);
       }

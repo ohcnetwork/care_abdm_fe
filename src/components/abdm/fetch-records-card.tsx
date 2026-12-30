@@ -181,6 +181,15 @@ const grantedSummary = (
     artefact.dateFrom ? formatDay(artefact.dateFrom) : "\u2014"
   } – ${artefact.dateTo ? formatDay(artefact.dateTo) : "\u2014"}`;
 
+/** Until when the consent lasts: the patient may have changed the expiry when granting it. */
+function consentExpiry(request: HiuConsentRequest) {
+  const granted = request.artefacts
+    .map((a) => a.dataEraseAt)
+    .filter((v): v is string => Boolean(v))
+    .sort((a, b) => new Date(a).getTime() - new Date(b).getTime());
+  return granted.at(-1) ?? request.dataEraseAt;
+}
+
 /** True when the patient granted something other than what was asked. */
 function grantDiffers(request: HiuConsentRequest, artefact: HiuArtefact) {
   const types = (list: string[]) => [...list].sort().join(",");
@@ -460,6 +469,7 @@ function RequestRow({
   const inFlight = requestInFlight(request);
   const records = availableRecords(request);
   const liveArtefact = request.artefacts.some((a) => a.live);
+  const expiry = consentExpiry(request);
   // An artefact's own gateway error (e.g. the HIP not acknowledging the consent notify) is not the
   // desk's to act on: it stays on the artefact.
   const failure = request.failure ?? fetch?.failure ?? null;
@@ -501,9 +511,9 @@ function RequestRow({
             {formatDay(request.dateTo)} · {request.purposeText} ·{" "}
             {request.hipName || t("abdm_fetch_all_providers")}
           </span>
-          {request.dataEraseAt && (
+          {expiry && (
             <span className="text-muted-foreground text-xs">
-              {t("abdm_fetch_expiry_on", { when: stamp(request.dataEraseAt) })}
+              {t("abdm_fetch_expiry_on", { when: stamp(expiry) })}
             </span>
           )}
           <span className="text-muted-foreground text-xs">
@@ -576,13 +586,13 @@ function RequestRow({
           <TransferCheck fetch={fetch as HiuFetchRequest} t={t} />
         </div>
       )}
-      {request.status === "GRANTED" && request.dataEraseAt && (
+      {request.status === "GRANTED" && expiry && (
         <p className="text-muted-foreground text-xs">
           {t(
-            new Date(request.dataEraseAt).getTime() > Date.now()
+            new Date(expiry).getTime() > Date.now()
               ? "abdm_fetch_erase_at"
               : "abdm_fetch_erased",
-            { when: formatDay(request.dataEraseAt) },
+            { when: formatDay(expiry) },
           )}
         </p>
       )}

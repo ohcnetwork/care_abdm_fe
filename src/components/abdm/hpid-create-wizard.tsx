@@ -3,8 +3,15 @@ import {
   errorMessage,
   hprQueryKey,
   memberHpidQueryKey,
+  useMaster,
 } from "@/components/abdm/nhpr-shared";
+import { hpidProblems } from "@/components/abdm/hpid-rules";
 import MasterSelect from "@/components/abdm/master-select";
+import {
+  HPID_CONSENT,
+  HPID_CONSENT_VERSION,
+  type HpidConsentLanguage,
+} from "@/components/abdm/hpid-consent-text";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -16,9 +23,17 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import NhprField from "@/components/abdm/nhpr-field";
-import { OtpField } from "@/components/abdm/otp-field";
+import { OtpField, ResendTimer } from "@/components/abdm/otp-field";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { useTranslation } from "@/hooks/use-translation";
 import careApi from "@/lib/careApi";
 import type { HprState } from "@/lib/api/registry";
@@ -26,7 +41,36 @@ import { mutate } from "@/lib/request";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
 import { ExternalLink, IdCard, Loader2, RefreshCw } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
+
+const RESEND_LIMIT = 2;
+const plain = (name: string) => name.toLowerCase().replace(/[^a-z]/g, "");
+
+/** The registry's code for a state or district named on Aadhaar; empty when the names differ. */
+function useAadhaarCode(
+  kind: string,
+  name: string | undefined,
+  params: Record<string, string>,
+  enabled: boolean,
+) {
+  const rows = useMaster(kind, params, Boolean(name) && enabled);
+  if (!name) return "";
+  return (
+    rows.data?.results.find((row) => plain(row.name) === plain(name))?.code ??
+    ""
+  );
+}
+
+/** An HPR ID holds a place's LGD code (Kerala is 32), while the lists are keyed by their own ids (16). */
+function useLgdCode(
+  kind: string,
+  code: string,
+  params: Record<string, string>,
+  enabled: boolean,
+) {
+  const rows = useMaster(kind, params, enabled && Boolean(code));
+  return rows.data?.results.find((row) => row.code === code)?.lgd ?? "";
+}
 
 /**
  * HPID creation (ADR-015, M4 journey 1). The plug never sees the Aadhaar number or its OTP: the
@@ -61,7 +105,7 @@ export default function HpidCreateWizard({
   /** The sheet closes itself when the registry gives the HPR ID (ADR-017). */
   onDone?: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const qc = useQueryClient();
   const stateKey = member ? memberHpidQueryKey(member.userId) : hprQueryKey;
   const txn = state.transaction;
@@ -71,12 +115,17 @@ export default function HpidCreateWizard({
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [names, setNames] = useState({ first: "", middle: "", last: "" });
+  const [confirm, setConfirm] = useState("");
+  const [found, setFound] = useState<{ hprId: string; loggedIn: boolean }>();
   const [category, setCategory] = useState("");
   const [subCategory, setSubCategory] = useState("");
-  const [stateCode, setStateCode] = useState("");
-  const [districtCode, setDistrictCode] = useState("");
+  const [pickedState, setPickedState] = useState("");
+  const [pickedDistrict, setPickedDistrict] = useState("");
   const [role, setRole] = useState(1);
+  const [language, setLanguage] = useState<HpidConsentLanguage>(
+    i18n.language?.startsWith("hi") ? "hi" : "en",
+  );
+  const [agreed, setAgreed] = useState(false);
 
   const actKey = ["abdm", "hpid", "act", ...stateKey];
   const act = useMutation<
@@ -95,9 +144,16 @@ export default function HpidCreateWizard({
             body ?? {},
           ),
     onMutate: () => setError(undefined),
-    onSuccess: (next) => {
+    onSuccess: (next, { action }) => {
       qc.setQueryData(stateKey, next);
-      if (next.profile) onDone?.();
+      // One agreement covers one Aadhaar page: if the session expires, the consent is asked again.
+      if (action === "start") setAgreed(false);
+      if (next.foundExisting && next.profile)
+        setFound({
+          hprId: next.profile.hprId || next.profile.hprIdNumber,
+          loggedIn: next.session.active,
+        });
+      else if (next.profile) onDone?.();
     },
     onError: (e) => {
       // care_abdm_be answers the error alone; read the state back (an expired journey drops out).
@@ -126,35 +182,71 @@ export default function HpidCreateWizard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linkLive, txn?.id]);
 
-  useEffect(() => {
-    if (
-      txn?.status === "aadhaar_verified" ||
-      txn?.status === "mobile_verified"
-    ) {
-      const parts = String(txn.details.name ?? "")
-        .split(/\s+/)
-        .filter(Boolean);
-      setNames((n) =>
-        n.first || n.last
-          ? n
-          : {
-              first: parts[0] ?? "",
-              middle: parts.length > 2 ? parts.slice(1, -1).join(" ") : "",
-              last: parts.length > 1 ? parts[parts.length - 1] : "",
-            },
-      );
-    }
-  }, [txn?.status, txn?.details.name]);
+  const details = Object.entries(txn?.details ?? {});
 
-  const details = useMemo(
-    () =>
-      Object.entries(txn?.details ?? {}).filter(
-        ([k]) => !["txnId", "mobileNumber"].includes(k),
-      ),
-    [txn?.details],
+  // Aadhaar gives the state and district by name. They are locked once the registry's list has them.
+  const atForm = txn?.status === "mobile_verified";
+  const aadhaarState = useAadhaarCode(
+    "hpr-states",
+    txn?.details.state,
+    {},
+    atForm,
   );
+  const stateCode = aadhaarState || pickedState;
+  const aadhaarDistrict = useAadhaarCode(
+    "hpr-districts",
+    txn?.details.district,
+    { state: stateCode },
+    atForm && Boolean(aadhaarState),
+  );
+  const districtCode = aadhaarDistrict || pickedDistrict;
+  const stateLgd = useLgdCode("hpr-states", stateCode, {}, atForm);
+  const districtLgd = useLgdCode(
+    "hpr-districts",
+    districtCode,
+    { state: stateCode },
+    atForm,
+  );
+  const problems = hpidProblems({ username, email, password, confirm });
+
+  if (found) {
+    return (
+      <Card className={cn(embedded && embeddedCard.card)}>
+        <CardContent
+          className={cn("grid gap-3", embedded && embeddedCard.padding)}
+        >
+          <Alert>
+            <AlertDescription>
+              {t("abdm_hpid_found", { id: found.hprId })}
+            </AlertDescription>
+          </Alert>
+          <p className="text-sm">
+            {t(
+              member
+                ? "abdm_hpid_found_member"
+                : found.loggedIn
+                  ? "abdm_hpid_found_logged_in"
+                  : "abdm_hpid_found_log_in",
+            )}
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            className="justify-self-start"
+            onClick={() => {
+              setFound(undefined);
+              onDone?.();
+            }}
+          >
+            {t("abdm_hpid_found_continue")}
+          </Button>
+        </CardContent>
+      </Card>
+    );
+  }
 
   if (!txn) {
+    const consent = HPID_CONSENT[language];
     return (
       <Card className={cn(embedded && embeddedCard.card)}>
         {!embedded && (
@@ -166,6 +258,64 @@ export default function HpidCreateWizard({
             <CardDescription>{t("abdm_hpid_create_intro")}</CardDescription>
           </CardHeader>
         )}
+        <CardContent
+          className={cn("grid gap-3", embedded && embeddedCard.padding)}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-sm font-semibold" lang={language}>
+              {consent.title}
+            </span>
+            <div
+              role="group"
+              aria-label={t("abdm_hpid_consent_language")}
+              className="flex gap-1"
+            >
+              {(Object.keys(HPID_CONSENT) as HpidConsentLanguage[]).map((l) => (
+                <Button
+                  key={l}
+                  type="button"
+                  size="sm"
+                  variant={l === language ? "default" : "outline"}
+                  aria-pressed={l === language}
+                  disabled={busy}
+                  onClick={() => {
+                    // The agreement is to the text on screen: another language is agreed to anew.
+                    if (l !== language) setAgreed(false);
+                    setLanguage(l);
+                  }}
+                >
+                  <span lang={l}>{HPID_CONSENT[l].name}</span>
+                </Button>
+              ))}
+            </div>
+          </div>
+          <div
+            className="bg-muted/40 text-muted-foreground grid max-h-60 gap-2 overflow-y-auto rounded-md border p-2.5 text-xs leading-relaxed"
+            tabIndex={0}
+            lang={language}
+          >
+            {consent.paragraphs.map((p) => (
+              <p key={p}>{p}</p>
+            ))}
+          </div>
+          {member && (
+            <p className="text-muted-foreground text-xs">
+              {t("abdm_hpid_consent_member")}
+            </p>
+          )}
+          <label
+            htmlFor="abdm-hpid-consent"
+            className="flex cursor-pointer items-center gap-2.5 text-sm font-medium"
+          >
+            <Checkbox
+              id="abdm-hpid-consent"
+              checked={agreed}
+              disabled={busy}
+              onCheckedChange={(v) => setAgreed(v === true)}
+            />
+            <span lang={language}>{consent.agree}</span>
+          </label>
+        </CardContent>
         <CardFooter
           className={cn(
             "border-t",
@@ -175,8 +325,19 @@ export default function HpidCreateWizard({
           <Button
             type="button"
             size="sm"
-            disabled={busy}
-            onClick={() => act.mutate({ action: "start" })}
+            disabled={busy || !agreed}
+            onClick={() =>
+              act.mutate({
+                action: "start",
+                body: {
+                  consent: {
+                    version: HPID_CONSENT_VERSION,
+                    language,
+                    accepted: agreed,
+                  },
+                },
+              })
+            }
           >
             {busy && <Loader2 className="size-4 animate-spin" />}{" "}
             {t("abdm_hpid_start")}
@@ -248,7 +409,11 @@ export default function HpidCreateWizard({
                   type="button"
                   size="sm"
                   disabled={busy}
-                  onClick={() => act.mutate({ action: "start" })}
+                  onClick={() => {
+                    // A new link starts Aadhaar again, so the consent is asked again first.
+                    setAgreed(false);
+                    act.mutate({ action: "cancel" });
+                  }}
                 >
                   {t("abdm_hpid_new_link")}
                 </Button>
@@ -261,7 +426,9 @@ export default function HpidCreateWizard({
           <div className="grid gap-1 rounded-md border p-3 sm:grid-cols-[10rem_1fr]">
             {details.map(([k, v]) => (
               <span key={k} className="contents">
-                <span className="text-muted-foreground text-xs">{k}</span>
+                <span className="text-muted-foreground text-xs">
+                  {t(`abdm_hpid_detail_${k}`)}
+                </span>
                 <span className="text-xs">{String(v)}</span>
               </span>
             ))}
@@ -288,9 +455,7 @@ export default function HpidCreateWizard({
                 }
               >
                 {busy && <Loader2 className="size-4 animate-spin" />}{" "}
-                {txn.otpSentAt
-                  ? t("abdm_hpid_resend_otp")
-                  : t("abdm_hpid_check_mobile")}
+                {t("abdm_hpid_check_mobile")}
               </Button>
             </div>
             {txn.otpSentAt && (
@@ -314,6 +479,19 @@ export default function HpidCreateWizard({
                 >
                   {t("abdm_verify")}
                 </Button>
+                <div className="justify-self-start">
+                  <ResendTimer
+                    resetKey={txn.id}
+                    limit={RESEND_LIMIT}
+                    used={txn.resendCount}
+                    availableAt={txn.resendAvailableAt}
+                    disabled={busy}
+                    onResend={() => {
+                      setOtp("");
+                      act.mutate({ action: "mobile" });
+                    }}
+                  />
+                </div>
               </div>
             )}
           </div>
@@ -322,7 +500,11 @@ export default function HpidCreateWizard({
         {txn.status === "mobile_verified" && (
           <div className="grid gap-3">
             <p>{t("abdm_hpid_finish_help")}</p>
-            <NhprField labelKey="abdm_hpid_username" htmlFor="hpid-username">
+            <NhprField
+              labelKey="abdm_hpid_username"
+              htmlFor="hpid-username"
+              error={problems.username && t(problems.username)}
+            >
               <div className="flex gap-2">
                 <Input
                   id="hpid-username"
@@ -348,43 +530,21 @@ export default function HpidCreateWizard({
                       key={s}
                       type="button"
                       className="bg-muted rounded px-2 py-0.5 text-xs"
-                      onClick={() => setUsername(s)}
+                      onClick={() => setUsername(s.replace(/@.*$/, ""))}
                     >
-                      {s}@hpr.abdm
+                      {s.replace(/@.*$/, "")}@hpr.abdm
                     </button>
                   ))}
                 </div>
               )}
             </NhprField>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <NhprField labelKey="abdm_hpid_first_name" htmlFor="hpid-first">
-                <Input
-                  id="hpid-first"
-                  value={names.first}
-                  onChange={(e) =>
-                    setNames({ ...names, first: e.target.value })
-                  }
-                />
-              </NhprField>
-              <NhprField labelKey="abdm_hpid_middle_name" htmlFor="hpid-middle">
-                <Input
-                  id="hpid-middle"
-                  value={names.middle}
-                  onChange={(e) =>
-                    setNames({ ...names, middle: e.target.value })
-                  }
-                />
-              </NhprField>
-              <NhprField labelKey="abdm_hpid_last_name" htmlFor="hpid-last">
-                <Input
-                  id="hpid-last"
-                  value={names.last}
-                  onChange={(e) => setNames({ ...names, last: e.target.value })}
-                />
-              </NhprField>
-            </div>
             <div className="grid gap-3 sm:grid-cols-2">
-              <NhprField labelKey="abdm_hfr_email" htmlFor="hpid-email">
+              <NhprField
+                labelKey="abdm_hfr_email"
+                htmlFor="hpid-email"
+                className="grid gap-1.5 sm:col-span-2"
+                error={problems.email && t(problems.email)}
+              >
                 <Input
                   id="hpid-email"
                   type="email"
@@ -392,12 +552,29 @@ export default function HpidCreateWizard({
                   onChange={(e) => setEmail(e.target.value)}
                 />
               </NhprField>
-              <NhprField labelKey="abdm_hpid_password" htmlFor="hpid-password">
+              <NhprField
+                labelKey="abdm_hpid_password"
+                htmlFor="hpid-password"
+                error={problems.password && t(problems.password)}
+              >
                 <Input
                   id="hpid-password"
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="new-password"
+                />
+              </NhprField>
+              <NhprField
+                labelKey="abdm_hpid_password_confirm"
+                htmlFor="hpid-password-confirm"
+                error={problems.confirm && t(problems.confirm)}
+              >
+                <Input
+                  id="hpid-password-confirm"
+                  type="password"
+                  value={confirm}
+                  onChange={(e) => setConfirm(e.target.value)}
                   autoComplete="new-password"
                 />
               </NhprField>
@@ -431,9 +608,10 @@ export default function HpidCreateWizard({
                   id="hpid-state"
                   kind="hpr-states"
                   value={stateCode}
+                  disabled={Boolean(aadhaarState)}
                   onChange={(v) => {
-                    setStateCode(v);
-                    setDistrictCode("");
+                    setPickedState(v);
+                    setPickedDistrict("");
                   }}
                 />
               </NhprField>
@@ -444,22 +622,30 @@ export default function HpidCreateWizard({
                   params={{ state: stateCode }}
                   enabled={Boolean(stateCode)}
                   value={districtCode}
-                  onChange={setDistrictCode}
+                  disabled={Boolean(aadhaarDistrict)}
+                  onChange={setPickedDistrict}
                 />
               </NhprField>
               <NhprField labelKey="abdm_hpid_role" htmlFor="hpid-role">
-                <select
-                  id="hpid-role"
-                  className="border-input h-12 w-full rounded-md border bg-transparent px-3 text-base md:h-10 md:text-sm"
-                  value={role}
-                  onChange={(e) => setRole(Number(e.target.value))}
+                <Select
+                  value={String(role)}
+                  onValueChange={(v) => {
+                    setRole(Number(v));
+                    setCategory("");
+                    setSubCategory("");
+                  }}
                 >
-                  {state.roles.map((r) => (
-                    <option key={r.code} value={r.code}>
-                      {r.name}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger id="hpid-role" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {state.roles.map((r) => (
+                      <SelectItem key={r.code} value={String(r.code)}>
+                        {r.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </NhprField>
             </div>
           </div>
@@ -489,7 +675,10 @@ export default function HpidCreateWizard({
           variant="ghost"
           size="sm"
           disabled={busy}
-          onClick={() => act.mutate({ action: "cancel" })}
+          onClick={() => {
+            setAgreed(false);
+            act.mutate({ action: "cancel" });
+          }}
         >
           {t("abdm_cancel")}
         </Button>
@@ -503,10 +692,12 @@ export default function HpidCreateWizard({
               !username ||
               !email ||
               !password ||
+              !confirm ||
+              Object.keys(problems).length > 0 ||
               !category ||
               !subCategory ||
-              !stateCode ||
-              !districtCode
+              !stateLgd ||
+              !districtLgd
             }
             onClick={() =>
               act.mutate({
@@ -515,13 +706,10 @@ export default function HpidCreateWizard({
                   username,
                   email,
                   password,
-                  first_name: names.first,
-                  middle_name: names.middle,
-                  last_name: names.last,
                   category_code: category,
                   sub_category_code: subCategory,
-                  state_code: stateCode,
-                  district_code: districtCode,
+                  state_code: stateLgd,
+                  district_code: districtLgd,
                   role,
                 },
               })

@@ -548,6 +548,17 @@ export const identityRoutes = apiRoutes({
       existingPatient: await existingPatient(a),
     }),
   },
+  /** CARE patients without an ABHA who match this one on mobile, name, gender and birth year. */
+  abhaPatientMatches: {
+    path: `${IDENTITY}/abha_number/{txnId}/matching_patients/`,
+    method: HttpMethod.GET,
+    TResponse: {} as ExistingPatient[],
+    prepare: (call) =>
+      to(
+        `${IDENTITY}/abha_number/${abhaRef(call.pathParams.txnId)}/matching_patients/`,
+      )(call),
+    transform: (r: { results: ExistingPatient[] }) => r.results,
+  },
   // --- Patient-scoped ---
   patientAbha: {
     path: `${IDENTITY}/abha_number/?patient={patientId}`,

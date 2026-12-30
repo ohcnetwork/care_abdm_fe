@@ -96,7 +96,10 @@ export default function HprLoginDialog({
     record.data?.auth_methods.some((m) => m.toLowerCase().includes("mobile")),
   );
 
-  const apply = (state: HprState) => {
+  const apply = async (state: HprState) => {
+    // A refetch already under way (the window regained focus after the OTP was read on a phone)
+    // would put the "not logged in" answer back over this one.
+    await qc.cancelQueries({ queryKey: hprQueryKey });
     qc.setQueryData(hprQueryKey, state);
     onDone?.(state);
   };
@@ -109,21 +112,21 @@ export default function HprLoginDialog({
         mobile: method === "mobile_otp" ? mobile : undefined,
       }),
     onMutate: () => setError(undefined),
-    onSuccess: (state) => {
-      apply(state);
+    onSuccess: async (state) => {
+      await apply(state);
       if (state.session.active) onOpenChange(false);
     },
     onError: (e) => setError(errorMessage(e, t("abdm_hpr_login_failed"))),
   });
-  const verify = useMutation<HprState, unknown, void>({
-    mutationFn: () =>
+  const verify = useMutation<HprState, unknown, string>({
+    mutationFn: (code) =>
       mutate(careApi.hprLoginVerify, { silent: true })({
         login_id: pendingLogin?.id ?? "",
-        otp,
+        otp: code,
       }),
     onMutate: () => setError(undefined),
-    onSuccess: (state) => {
-      apply(state);
+    onSuccess: async (state) => {
+      await apply(state);
       if (state.session.active) onOpenChange(false);
     },
     onError: (e) => setError(errorMessage(e, t("abdm_hpr_login_failed"))),
@@ -173,10 +176,14 @@ export default function HprLoginDialog({
             <NhprField labelKey="abdm_otp" htmlFor="abdm-hpr-otp">
               <OtpField
                 value={otp}
-                onChange={setOtp}
+                onChange={(next) => {
+                  setOtp(next);
+                  if (next.length === 6 && next !== otp && !busy)
+                    verify.mutate(next);
+                }}
                 autoFocus
+                disabled={verify.isPending}
                 containerClassName="justify-start"
-                onEnter={() => otp.length >= 4 && verify.mutate()}
               />
             </NhprField>
             <Button
@@ -307,7 +314,7 @@ export default function HprLoginDialog({
             <Button
               type="button"
               disabled={busy || otp.length < 4}
-              onClick={() => verify.mutate()}
+              onClick={() => verify.mutate(otp)}
             >
               {busy && <Loader2 className="size-4 animate-spin" />}
               {t("abdm_verify")}
