@@ -243,7 +243,7 @@ function ServicesCell({ row }: { row: AbdmAdminFacilityRow }) {
 }
 
 /**
- * Every Care facility with its ABDM state (ADR-016): registry link, services, last problem, and the
+ * The user's own CARE facilities with their ABDM state (ADR-016): registry link, services, last problem, and the
  * 1 primary action, "Add a facility". Counts first, a filter when the list grows, then the table,
  * which scrolls sideways on a narrow screen instead of stretching a column.
  */

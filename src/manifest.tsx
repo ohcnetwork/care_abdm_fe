@@ -123,7 +123,7 @@ const manifest = {
         <AbdmAddFacilityWizard />
       </Suspense>
     ),
-    // Instance level, superuser: bridge, gateway session, every facility's registration.
+    // Instance level, superuser: bridge, gateway session, the user's own facilities.
     "/admin/abdm": () => (
       <Suspense fallback={null}>
         <AbdmAdminDashboard />

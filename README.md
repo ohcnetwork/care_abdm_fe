@@ -33,7 +33,7 @@ care_abdm_be does more than the upstream backend.
 | M2 | Encounter ABDM tab: care context, link now, **notify, SMS** | `hip/*` |
 | M3 | Patient page records: consent requests, **refresh**, **re-fetch with narrower dates**, **transfer status**, **erasure**, FHIR viewer | `hiu/*` |
 | M4 | Facility ABDM setup, HFR link / onboarding, Add facility wizard, user profile HPR (login, register, HPID, documents) | `registry/*` |
-| Ops | Admin dashboard (`/admin/abdm`, superusers): bridge, gateway session, every facility's ABDM state | `admin/*` |
+| Ops | Admin dashboard (`/admin/abdm`, superusers): bridge, gateway session, the ABDM state of the user's own facilities | `admin/*` |
 
 ## Linking an ABHA at registration
 
